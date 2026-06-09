@@ -1,30 +1,28 @@
 import { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Spinner } from '../components/ui/Spinner';
+import { staggerContainer, fadeUpItem } from '../lib/motion';
 import api from '../services/api';
-import type { Transaction } from "../types";
+import type { Transaction } from '../types';
+
+const fieldClass =
+  'rounded-xl border border-hairline bg-surface-2/60 px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-400 [color-scheme:dark]';
 
 export default function LogsPage() {
   const [logs, setLogs] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [filters, setFilters] = useState({
-    status: '',
-    department: '',
-    from: '',
-    to: ''
-  });
+  const [filters, setFilters] = useState({ status: '', department: '', from: '', to: '' });
 
   const LIMIT = 25;
 
-  // ✅ FIXED: no external function → no ESLint issues
   useEffect(() => {
     const fetchLogs = async () => {
       setLoading(true);
-
       try {
         const params = new URLSearchParams({
           page: String(page),
@@ -32,9 +30,8 @@ export default function LogsPage() {
           ...(filters.status && { status: filters.status }),
           ...(filters.department && { department: filters.department }),
           ...(filters.from && { from: filters.from }),
-          ...(filters.to && { to: filters.to })
+          ...(filters.to && { to: filters.to }),
         });
-
         const res = await api.get(`/logs?${params}`);
         setLogs(res.data.data);
         setTotal(res.data.meta?.total ?? 0);
@@ -44,65 +41,41 @@ export default function LogsPage() {
         setLoading(false);
       }
     };
-
     fetchLogs();
   }, [page, filters]);
 
-  const statusColour = (s: string) =>
-    s === 'RETURNED'
-      ? 'SUCCESS'
-      : s === 'OVERDUE'
-      ? 'DANGER'
-      : 'INFO';
+  const statusColour = (s: string) => (s === 'RETURNED' ? 'SUCCESS' : s === 'OVERDUE' ? 'DANGER' : 'INFO');
 
   return (
     <div className="space-y-4">
-
       {/* Filters */}
       <Card className="p-4">
-        <div className="flex flex-wrap gap-3 items-end">
-
+        <div className="flex flex-wrap items-end gap-3">
           <select
             value={filters.status}
-            onChange={e =>
-              setFilters(p => ({ ...p, status: e.target.value }))
-            }
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+            onChange={(e) => setFilters((p) => ({ ...p, status: e.target.value }))}
+            className={fieldClass}
           >
             <option value="">All Status</option>
             <option value="ACTIVE">Active</option>
             <option value="RETURNED">Returned</option>
             <option value="OVERDUE">Overdue</option>
           </select>
-
           <input
             type="date"
             value={filters.from}
-            onChange={e =>
-              setFilters(p => ({ ...p, from: e.target.value }))
-            }
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+            onChange={(e) => setFilters((p) => ({ ...p, from: e.target.value }))}
+            className={fieldClass}
           />
-
           <input
             type="date"
             value={filters.to}
-            onChange={e =>
-              setFilters(p => ({ ...p, to: e.target.value }))
-            }
-            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+            onChange={(e) => setFilters((p) => ({ ...p, to: e.target.value }))}
+            className={fieldClass}
           />
-
           <Button
             variant="secondary"
-            onClick={() =>
-              setFilters({
-                status: '',
-                department: '',
-                from: '',
-                to: ''
-              })
-            }
+            onClick={() => setFilters({ status: '', department: '', from: '', to: '' })}
           >
             Clear
           </Button>
@@ -118,108 +91,66 @@ export default function LogsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 border-b border-gray-100">
+              <thead className="border-b border-hairline bg-surface-2/40">
                 <tr>
-                  {[
-                    'Student',
-                    'Roll No',
-                    'Chemical',
-                    'Taken',
-                    'Returned',
-                    'Used',
-                    'Processed By',
-                    'Status'
-                  ].map(h => (
-                    <th
-                      key={h}
-                      className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase"
-                    >
-                      {h}
-                    </th>
-                  ))}
+                  {['Student', 'Roll No', 'Chemical', 'Taken', 'Returned', 'Used', 'Processed By', 'Status'].map(
+                    (h) => (
+                      <th
+                        key={h}
+                        className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500"
+                      >
+                        {h}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
-
-              <tbody className="divide-y divide-gray-50">
-                {logs.map(log => (
-                  <tr key={log.id} className="hover:bg-gray-50">
-
-                    <td className="px-4 py-3 font-medium">
-                      {log.student?.name}
-                    </td>
-
-                    <td className="px-4 py-3 text-gray-500">
-                      {log.student?.rollNo}
-                    </td>
-
-                    <td className="px-4 py-3">
-                      {log.bottle?.chemicalName}
-                    </td>
-
-                    <td className="px-4 py-3 text-gray-500">
+              <motion.tbody
+                variants={staggerContainer}
+                initial="initial"
+                animate="enter"
+                className="divide-y divide-hairline"
+              >
+                {logs.map((log) => (
+                  <motion.tr key={log.id} variants={fadeUpItem} className="transition-colors hover:bg-white/5">
+                    <td className="px-4 py-3 font-medium text-slate-100">{log.student?.name}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-400">{log.student?.rollNo}</td>
+                    <td className="px-4 py-3 text-slate-200">{log.bottle?.chemicalName}</td>
+                    <td className="px-4 py-3 text-xs text-slate-400">
                       {new Date(log.timeTaken).toLocaleString()}
                     </td>
-
-                    <td className="px-4 py-3 text-gray-500">
-                      {log.timeReturned
-                        ? new Date(log.timeReturned).toLocaleString()
-                        : '—'}
+                    <td className="px-4 py-3 text-xs text-slate-400">
+                      {log.timeReturned ? new Date(log.timeReturned).toLocaleString() : '—'}
                     </td>
-
+                    <td className="px-4 py-3 tnum text-slate-200">
+                      {log.quantityUsed != null ? `${log.quantityUsed.toFixed(1)} ${log.bottle?.unit}` : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-slate-400">{log.labIncharge?.name}</td>
                     <td className="px-4 py-3">
-                      {log.quantityUsed != null
-                        ? `${log.quantityUsed.toFixed(1)} ${
-                            log.bottle?.unit
-                          }`
-                        : '—'}
+                      <Badge label={log.status} severity={statusColour(log.status)} />
                     </td>
-
-                    <td className="px-4 py-3 text-gray-500">
-                      {log.labIncharge?.name}
-                    </td>
-
-                    <td className="px-4 py-3">
-                      <Badge
-                        label={log.status}
-                        severity={statusColour(log.status)}
-                      />
-                    </td>
-                  </tr>
+                  </motion.tr>
                 ))}
-              </tbody>
+              </motion.tbody>
             </table>
-
-            {logs.length === 0 && (
-              <p className="text-center text-gray-400 py-12">
-                No logs found
-              </p>
-            )}
+            {logs.length === 0 && <p className="py-12 text-center text-slate-500">No logs found</p>}
           </div>
         )}
 
         {/* Pagination */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100">
-
-          <p className="text-sm text-gray-500">
-            Showing {(page - 1) * LIMIT + 1}–
-            {Math.min(page * LIMIT, total)} of {total}
+        <div className="flex items-center justify-between border-t border-hairline px-4 py-3">
+          <p className="text-sm text-slate-500">
+            Showing {total === 0 ? 0 : (page - 1) * LIMIT + 1}–{Math.min(page * LIMIT, total)} of {total}
           </p>
-
           <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page === 1}
-              onClick={() => setPage(p => p - 1)}
-            >
+            <Button variant="secondary" size="sm" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>
               ← Prev
             </Button>
-
             <Button
               variant="secondary"
               size="sm"
               disabled={page * LIMIT >= total}
-              onClick={() => setPage(p => p + 1)}
+              onClick={() => setPage((p) => p + 1)}
             >
               Next →
             </Button>

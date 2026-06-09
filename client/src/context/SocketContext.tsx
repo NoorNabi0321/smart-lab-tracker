@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 
 interface SocketContextType {
-  on:  (event: string, callback: (data: any) => void) => () => void;
+  connected: boolean;
+  on: (event: string, callback: (data: any) => void) => () => void;
   off: (event: string, callback?: (data: any) => void) => void;
 }
 
@@ -12,25 +13,18 @@ const SocketContext = createContext<SocketContextType>({} as SocketContextType);
 
 export function SocketProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
+  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
 
-    socketRef.current = io(
-      import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000',
-      {
-        transports: ['websocket', 'polling'],
-        auth: token ? { token } : undefined,
-      }
-    );
-
-    socketRef.current.on('connect', () => {
-      console.log('Socket connected');
+    socketRef.current = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
+      transports: ['websocket', 'polling'],
+      auth: token ? { token } : undefined,
     });
 
-    socketRef.current.on('disconnect', () => {
-      console.log('Socket disconnected');
-    });
+    socketRef.current.on('connect', () => setConnected(true));
+    socketRef.current.on('disconnect', () => setConnected(false));
 
     return () => {
       socketRef.current?.disconnect();
@@ -49,9 +43,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SocketContext.Provider value={{ on, off }}>
-      {children}
-    </SocketContext.Provider>
+    <SocketContext.Provider value={{ connected, on, off }}>{children}</SocketContext.Provider>
   );
 }
 

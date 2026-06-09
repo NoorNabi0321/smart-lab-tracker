@@ -1,0 +1,3124 @@
+# Smart Chemical Laboratory Management System
+## Phase 7 → Phase 20 — Complete Code Reference
+### Continuation of IMPLEMENTATION_PLAN_v2.md (replaces verbal descriptions with actual code)
+
+---
+
+> **How to use this file:**
+> Phases 2–6 are already coded in your v2.0 plan.
+> This file gives you the **exact code** for every file from Phase 7 onward.
+> Follow each phase in order. Every file shows whether to CREATE or REPLACE.
+
+---
+
+## Phase 7 — Authentication Pages (MODIFY EXISTING)
+
+### Files to modify:
+- `client/src/pages/LoginPage.tsx` — REPLACE entire file
+- `client/src/context/AuthContext.tsx` — REPLACE entire file
+
+---
+
+### `client/src/context/AuthContext.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+
+export type UserRole = 'ADMIN' | 'LAB_INCHARGE' | 'STUDENT';
+
+export interface AuthUser {
+  id:          string;
+  name:        string;
+  email:       string;
+  role:        UserRole;
+  rollNo?:     string;
+  batch?:      string;
+  department?: string;
+}
+
+interface AuthContextType {
+  user:          AuthUser | null;
+  token:         string | null;
+  login:         (token: string, user: AuthUser) => void;
+  logout:        () => void;
+  loading:       boolean;
+  isAdmin:       boolean;
+  isLabIncharge: boolean;
+  isStudent:     boolean;
+  alertCount:    number;
+  setAlertCount: (n: number) => void;
+}
+
+const AuthContext = createContext<AuthContextType>({} as AuthContextType);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user,       setUser]       = useState<AuthUser | null>(null);
+  const [token,      setToken]      = useState<string | null>(null);
+  const [loading,    setLoading]    = useState(true);
+  const [alertCount, setAlertCount] = useState(0);
+
+  useEffect(() => {
+    const storedToken = localStorage.getItem('sl_token');
+    const storedUser  = localStorage.getItem('sl_user');
+    if (storedToken && storedUser) {
+      try {
+        setToken(storedToken);
+        setUser(JSON.parse(storedUser));
+      } catch {
+        localStorage.removeItem('sl_token');
+        localStorage.removeItem('sl_user');
+      }
+    }
+    setLoading(false);
+  }, []);
+
+  const login = (newToken: string, newUser: AuthUser) => {
+    localStorage.setItem('sl_token', newToken);
+    localStorage.setItem('sl_user',  JSON.stringify(newUser));
+    setToken(newToken);
+    setUser(newUser);
+  };
+
+  const logout = () => {
+    localStorage.removeItem('sl_token');
+    localStorage.removeItem('sl_user');
+    setToken(null);
+    setUser(null);
+    setAlertCount(0);
+  };
+
+  return (
+    <AuthContext.Provider value={{
+      user,
+      token,
+      login,
+      logout,
+      loading,
+      isAdmin:       user?.role === 'ADMIN',
+      isLabIncharge: user?.role === 'LAB_INCHARGE',
+      isStudent:     user?.role === 'STUDENT',
+      alertCount,
+      setAlertCount,
+    }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export const useAuth = () => useContext(AuthContext);
+```
+
+---
+
+### `client/src/pages/LoginPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useState, FormEvent } from 'react';
+import { useNavigate }         from 'react-router-dom';
+import { useAuth, UserRole }   from '../context/AuthContext';
+import api                     from '../services/api';
+
+// ── Portal options ────────────────────────────────────────────────
+const PORTALS: {
+  role:  UserRole;
+  label: string;
+  icon:  string;
+  desc:  string;
+  ring:  string;
+  bg:    string;
+}[] = [
+  {
+    role:  'ADMIN',
+    label: 'Admin',
+    icon:  '🛡️',
+    desc:  'Full system access',
+    ring:  'ring-purple-500',
+    bg:    'bg-purple-50 border-purple-400',
+  },
+  {
+    role:  'LAB_INCHARGE',
+    label: 'Lab Incharge',
+    icon:  '👨‍🔬',
+    desc:  'Scan & manage chemicals',
+    ring:  'ring-emerald-500',
+    bg:    'bg-emerald-50 border-emerald-400',
+  },
+  {
+    role:  'STUDENT',
+    label: 'Student',
+    icon:  '👨‍🎓',
+    desc:  'View your history',
+    ring:  'ring-blue-500',
+    bg:    'bg-blue-50 border-blue-400',
+  },
+];
+
+export default function LoginPage() {
+  const [role,     setRole]     = useState<UserRole>('ADMIN');
+  const [email,    setEmail]    = useState('');
+  const [rollNo,   setRollNo]   = useState('');
+  const [password, setPassword] = useState('');
+  const [error,    setError]    = useState('');
+  const [loading,  setLoading]  = useState(false);
+
+  const { login }  = useAuth();
+  const navigate   = useNavigate();
+
+  // When portal changes, clear fields
+  const handlePortalChange = (r: UserRole) => {
+    setRole(r);
+    setEmail('');
+    setRollNo('');
+    setPassword('');
+    setError('');
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      const body: Record<string, string> = { role, password };
+      if (role === 'STUDENT') body.rollNo = rollNo;
+      else                    body.email  = email;
+
+      const res = await api.post('/auth/login', body);
+      const { token, user } = res.data.data;
+
+      login(token, user);
+
+      // Redirect based on role
+      if (role === 'STUDENT')      navigate('/my-history', { replace: true });
+      else if (role === 'LAB_INCHARGE') navigate('/scan', { replace: true });
+      else                         navigate('/',          { replace: true });
+
+    } catch (err: any) {
+      setError(
+        err.response?.data?.error ?? 'Login failed. Please check your credentials.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const selectedPortal = PORTALS.find(p => p.role === role)!;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900
+                    flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        {/* Card */}
+        <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+
+          {/* Header strip */}
+          <div className="bg-gradient-to-r from-emerald-600 to-emerald-500 px-8 py-6 text-white text-center">
+            <div className="text-4xl mb-2">🔬</div>
+            <h1 className="text-xl font-bold">SmartLab</h1>
+            <p className="text-emerald-100 text-sm mt-0.5">Chemical Management System</p>
+          </div>
+
+          <div className="px-8 py-6">
+            {/* Portal selector */}
+            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
+              Select Portal
+            </p>
+            <div className="grid grid-cols-3 gap-2 mb-6">
+              {PORTALS.map(p => (
+                <button
+                  key={p.role}
+                  type="button"
+                  onClick={() => handlePortalChange(p.role)}
+                  className={`flex flex-col items-center gap-1 p-3 rounded-xl border-2 transition-all
+                    text-center focus:outline-none focus:ring-2 focus:ring-offset-2 ${p.ring}
+                    ${role === p.role
+                      ? p.bg + ' shadow-sm'
+                      : 'border-gray-200 hover:border-gray-300 bg-white'}`}
+                >
+                  <span className="text-xl">{p.icon}</span>
+                  <span className="text-xs font-semibold text-gray-800 leading-tight">{p.label}</span>
+                  <span className="text-xs text-gray-400 leading-tight">{p.desc}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {role === 'STUDENT' ? (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Roll Number
+                  </label>
+                  <input
+                    value={rollNo}
+                    onChange={e => setRollNo(e.target.value)}
+                    placeholder="e.g. 21-CS-45"
+                    required
+                    autoFocus
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                               focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="you@smartlab.com"
+                    required
+                    autoFocus
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                               focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  required
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                />
+              </div>
+
+              {error && (
+                <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2.5 text-sm">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400
+                           text-white font-semibold py-2.5 rounded-lg transition-colors
+                           flex items-center justify-center gap-2"
+              >
+                {loading && (
+                  <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                  </svg>
+                )}
+                {loading ? 'Signing in…' : `Sign in as ${selectedPortal.label}`}
+              </button>
+            </form>
+
+            {/* Demo hint */}
+            <div className="mt-5 bg-gray-50 rounded-lg p-3 text-xs text-gray-400 space-y-0.5">
+              <p className="font-medium text-gray-500 mb-1">Demo credentials</p>
+              <p>Admin      → admin@smartlab.com / admin123</p>
+              <p>Incharge   → incharge@smartlab.com / incharge123</p>
+              <p>Student    → Roll: 21-CS-45 / student123</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 8 — Dashboard Page (MODIFY EXISTING)
+
+### Files to modify / create:
+- `client/src/pages/DashboardPage.tsx` — REPLACE
+- `client/src/components/dashboard/AdminDashboard.tsx` — CREATE
+- `client/src/components/dashboard/LabDashboard.tsx` — CREATE
+- `client/src/components/dashboard/StudentDashboard.tsx` — CREATE
+
+---
+
+### `client/src/pages/DashboardPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useAuth }          from '../context/AuthContext';
+import AdminDashboard       from '../components/dashboard/AdminDashboard';
+import LabDashboard         from '../components/dashboard/LabDashboard';
+import StudentDashboard     from '../components/dashboard/StudentDashboard';
+
+export default function DashboardPage() {
+  const { user } = useAuth();
+
+  if (user?.role === 'ADMIN')        return <AdminDashboard />;
+  if (user?.role === 'LAB_INCHARGE') return <LabDashboard />;
+  if (user?.role === 'STUDENT')      return <StudentDashboard />;
+  return null;
+}
+```
+
+---
+
+### `client/src/components/dashboard/AdminDashboard.tsx` — CREATE NEW FILE
+
+```tsx
+import { useState, useEffect, useCallback } from 'react';
+import { Link }        from 'react-router-dom';
+import { useSocket }   from '../../hooks/useSocket';
+import api             from '../../services/api';
+import { Transaction } from '../../types';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid,
+  Tooltip, ResponsiveContainer, Legend,
+} from 'recharts';
+
+// ── Small reusable KPI card ───────────────────────────────────────
+function KpiCard({
+  label, value, icon, sub, color,
+}: {
+  label: string; value: string | number;
+  icon: string; sub?: string; color: string;
+}) {
+  return (
+    <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex items-start gap-4">
+      <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-xl shrink-0 ${color}`}>
+        {icon}
+      </div>
+      <div>
+        <p className="text-2xl font-bold text-gray-900 leading-none">{value}</p>
+        <p className="text-sm text-gray-500 mt-1">{label}</p>
+        {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
+      </div>
+    </div>
+  );
+}
+
+// ── Status badge ──────────────────────────────────────────────────
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = {
+    ACTIVE:   'bg-blue-100  text-blue-700',
+    RETURNED: 'bg-green-100 text-green-700',
+    OVERDUE:  'bg-red-100   text-red-700',
+  };
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${map[status] ?? 'bg-gray-100 text-gray-600'}`}>
+      {status}
+    </span>
+  );
+}
+
+// ── Main component ────────────────────────────────────────────────
+export default function AdminDashboard() {
+  const [kpi,       setKpi]       = useState({ out: 0, users: 0, low: 0, alerts: 0 });
+  const [feed,      setFeed]      = useState<Transaction[]>([]);
+  const [chart,     setChart]     = useState<{ name: string; used: number }[]>([]);
+  const [loading,   setLoading]   = useState(true);
+  const { on } = useSocket();
+
+  const load = useCallback(async () => {
+    try {
+      const [activeRes, alertRes, invRes, logsRes] = await Promise.all([
+        api.get('/scan/active'),
+        api.get('/alerts/count'),
+        api.get('/inventory'),
+        api.get('/logs?limit=10&page=1'),
+      ]);
+
+      const active: Transaction[] = activeRes.data.data;
+      const bottles               = invRes.data.data;
+      const logs: Transaction[]   = logsRes.data.data;
+
+      setKpi({
+        out:    active.length,
+        users:  new Set(active.map((t: any) => t.studentId)).size,
+        low:    bottles.filter((b: any) => (b.currentQty / b.initialQty) * 100 < b.lowStockPct).length,
+        alerts: alertRes.data.data.count,
+      });
+      setFeed(logs);
+
+      // Build 7-day usage chart
+      const last7: Record<string, number> = {};
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        last7[d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })] = 0;
+      }
+      logs.forEach((t: any) => {
+        if (t.quantityUsed == null) return;
+        const key = new Date(t.timeTaken).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+        if (key in last7) last7[key] += Number(t.quantityUsed.toFixed(1));
+      });
+      setChart(Object.entries(last7).map(([name, used]) => ({ name, used })));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const unsub = on('new_event', (tx: Transaction) => {
+      setFeed(prev => [tx, ...prev].slice(0, 10));
+      setKpi(prev => ({ ...prev, out: tx.status === 'ACTIVE' ? prev.out + 1 : Math.max(0, prev.out - 1) }));
+    });
+    return unsub;
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+
+      {/* KPI row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard label="Bottles Out"  value={kpi.out}    icon="🧪" color="bg-blue-50"   />
+        <KpiCard label="Active Users" value={kpi.users}  icon="👨‍🎓" color="bg-green-50"  />
+        <KpiCard label="Low Stock"    value={kpi.low}    icon="⚠️" color="bg-amber-50"  />
+        <KpiCard label="Open Alerts"  value={kpi.alerts} icon="🚨" color="bg-red-50"    />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
+
+        {/* Usage chart — 3/5 width */}
+        <div className="xl:col-span-3 bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h2 className="font-semibold text-gray-800 mb-5">Usage Last 7 Days (quantity)</h2>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart data={chart} margin={{ top: 0, right: 10, left: -10, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Bar dataKey="used" fill="#10b981" radius={[4,4,0,0]} name="Qty used" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Live feed — 2/5 width */}
+        <div className="xl:col-span-2 bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-semibold text-gray-800">Live Activity</h2>
+            <span className="flex items-center gap-1 text-xs text-emerald-600">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </div>
+
+          {feed.length === 0 ? (
+            <p className="text-gray-400 text-sm text-center py-10">No recent activity</p>
+          ) : (
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              {feed.map(tx => (
+                <div key={tx.id} className="flex items-center gap-3 p-2.5 bg-gray-50 rounded-lg">
+                  <div className="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center
+                                  justify-center text-xs font-bold shrink-0">
+                    {(tx.student?.name ?? '?')[0].toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-gray-900 truncate">
+                      {tx.student?.name ?? 'Unknown'}
+                    </p>
+                    <p className="text-xs text-gray-400 truncate">
+                      {tx.bottle?.chemicalName ?? '—'}
+                    </p>
+                  </div>
+                  <StatusBadge status={tx.status} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Active sessions table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
+        <div className="px-6 py-4 border-b border-gray-50 flex items-center justify-between">
+          <h2 className="font-semibold text-gray-800">Currently Checked Out</h2>
+          <Link to="/logs" className="text-sm text-emerald-600 hover:underline">View all logs →</Link>
+        </div>
+        {feed.filter(t => t.status === 'ACTIVE').length === 0 ? (
+          <p className="text-gray-400 text-sm text-center py-10">All chemicals have been returned ✓</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-50">
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-400 uppercase">Student</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-400 uppercase">Chemical</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-400 uppercase">Time Taken</th>
+                  <th className="text-left px-6 py-3 text-xs font-medium text-gray-400 uppercase">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {feed.filter(t => t.status === 'ACTIVE').map(tx => (
+                  <tr key={tx.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-3">
+                      <p className="font-medium">{tx.student?.name}</p>
+                      <p className="text-xs text-gray-400">{tx.student?.rollNo}</p>
+                    </td>
+                    <td className="px-6 py-3">{tx.bottle?.chemicalName}</td>
+                    <td className="px-6 py-3 text-gray-500 text-xs">
+                      {new Date(tx.timeTaken).toLocaleString()}
+                    </td>
+                    <td className="px-6 py-3"><StatusBadge status={tx.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+### `client/src/components/dashboard/LabDashboard.tsx` — CREATE NEW FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { Link }      from 'react-router-dom';
+import { useSocket } from '../../hooks/useSocket';
+import { useAuth }   from '../../context/AuthContext';
+import api           from '../../services/api';
+
+export default function LabDashboard() {
+  const [active,  setActive]  = useState<any[]>([]);
+  const [todayCount, setTodayCount] = useState(0);
+  const [alertCount, setAlertCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const { user }  = useAuth();
+  const { on }    = useSocket();
+
+  const load = async () => {
+    try {
+      const [activeRes, alertRes, logsRes] = await Promise.all([
+        api.get('/scan/active'),
+        api.get('/alerts/count'),
+        api.get('/logs?limit=50&page=1'),
+      ]);
+      setActive(activeRes.data.data);
+      setAlertCount(alertRes.data.data.count);
+
+      // Count today's completed transactions
+      const today = new Date().toDateString();
+      const todayLogs = logsRes.data.data.filter(
+        (t: any) => new Date(t.timeTaken).toDateString() === today
+      );
+      setTodayCount(todayLogs.length);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const unsub = on('new_event', load);
+    return unsub;
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+
+      {/* Welcome */}
+      <div className="bg-gradient-to-r from-emerald-600 to-emerald-500 rounded-xl p-6 text-white">
+        <h2 className="text-lg font-bold">Good day, {user?.name}! 👋</h2>
+        <p className="text-emerald-100 text-sm mt-1">Lab Incharge Portal</p>
+      </div>
+
+      {/* KPI */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {[
+          { label: 'Bottles Out Now',  value: active.length, icon: '🧪', bg: 'bg-blue-50'   },
+          { label: "Today's Scans",    value: todayCount,    icon: '📡', bg: 'bg-green-50'  },
+          { label: 'Open Alerts',      value: alertCount,    icon: '🚨', bg: 'bg-red-50'    },
+        ].map(k => (
+          <div key={k.label} className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
+            <div className={`w-11 h-11 rounded-xl flex items-center justify-center text-xl shrink-0 ${k.bg}`}>
+              {k.icon}
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-gray-900">{k.value}</p>
+              <p className="text-sm text-gray-500">{k.label}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Quick Scan CTA */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+        <h3 className="font-semibold text-gray-800 mb-1">Start a Scan Session</h3>
+        <p className="text-sm text-gray-400 mb-4">
+          Scan a student's RFID card and a chemical bottle to record a transaction.
+        </p>
+        <Link
+          to="/scan"
+          className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700
+                     text-white font-semibold px-6 py-3 rounded-lg transition-colors"
+        >
+          📡 Open Scan Session
+        </Link>
+      </div>
+
+      {/* Currently out */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
+        <div className="px-6 py-4 border-b border-gray-50">
+          <h3 className="font-semibold text-gray-800">Currently Checked Out ({active.length})</h3>
+        </div>
+        {active.length === 0 ? (
+          <p className="text-center text-gray-400 text-sm py-10">All chemicals returned ✓</p>
+        ) : (
+          <div className="divide-y divide-gray-50">
+            {active.map((tx: any) => (
+              <div key={tx.id} className="flex items-center justify-between px-6 py-4">
+                <div>
+                  <p className="text-sm font-medium text-gray-900">{tx.student?.name}</p>
+                  <p className="text-xs text-gray-400">
+                    {tx.student?.rollNo} · {tx.bottle?.chemicalName}
+                  </p>
+                </div>
+                <p className="text-xs text-gray-400">
+                  {new Date(tx.timeTaken).toLocaleTimeString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+### `client/src/components/dashboard/StudentDashboard.tsx` — CREATE NEW FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { Link }    from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import api         from '../../services/api';
+
+export default function StudentDashboard() {
+  const { user }           = useAuth();
+  const [profile, setProfile] = useState<any>(null);
+  const [recent,  setRecent]  = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([api.get('/my/profile'), api.get('/my/history')])
+      .then(([profRes, histRes]) => {
+        setProfile(profRes.data.data);
+        setRecent(histRes.data.data.slice(0, 5));
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+
+      {/* Welcome banner */}
+      <div className="bg-gradient-to-r from-blue-600 to-blue-500 rounded-xl p-6 text-white">
+        <h2 className="text-lg font-bold">Hello, {user?.name}! 👋</h2>
+        <p className="text-blue-100 text-sm mt-1">
+          {user?.rollNo} · {user?.department} · Batch {user?.batch}
+        </p>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {[
+          { label: 'Total Uses',  value: profile?._count?.transactions ?? 0, icon: '🧪' },
+          { label: 'RFID Card',   value: profile?.rfidTag ? 'Assigned' : 'Not Assigned', icon: '💳' },
+          { label: 'Last Visit',  value: profile?.lastRfidScan
+              ? new Date(profile.lastRfidScan).toLocaleDateString()
+              : 'Never',
+            icon: '📅' },
+        ].map(k => (
+          <div key={k.label} className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 text-center">
+            <div className="text-3xl mb-2">{k.icon}</div>
+            <p className="text-lg font-bold text-gray-900">{k.value}</p>
+            <p className="text-sm text-gray-500 mt-0.5">{k.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Recent history */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
+        <div className="px-6 py-4 border-b border-gray-50 flex items-center justify-between">
+          <h3 className="font-semibold text-gray-800">Recent Chemical Usage</h3>
+          <Link to="/my-history" className="text-sm text-blue-600 hover:underline">
+            View all →
+          </Link>
+        </div>
+        {recent.length === 0 ? (
+          <p className="text-center text-gray-400 text-sm py-10">
+            No chemical usage recorded yet
+          </p>
+        ) : (
+          <div className="divide-y divide-gray-50">
+            {recent.map((tx: any) => (
+              <div key={tx.id} className="flex items-center justify-between px-6 py-3">
+                <div>
+                  <p className="text-sm font-medium text-gray-900">
+                    {tx.bottle?.chemicalName}
+                  </p>
+                  <p className="text-xs text-gray-400">
+                    {tx.quantityUsed != null
+                      ? `${tx.quantityUsed.toFixed(1)} ${tx.bottle?.unit} used`
+                      : 'In progress'}
+                    {tx.purpose ? ` · ${tx.purpose}` : ''}
+                  </p>
+                </div>
+                <div className="text-right shrink-0 ml-4">
+                  <p className="text-xs text-gray-400">
+                    {new Date(tx.timeTaken).toLocaleDateString()}
+                  </p>
+                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+                    ${tx.status === 'RETURNED' ? 'bg-green-100 text-green-700' :
+                      tx.status === 'OVERDUE'  ? 'bg-red-100   text-red-700'   :
+                                                 'bg-blue-100  text-blue-700'}`}>
+                    {tx.status}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 9 — Inventory Page (MINOR MODIFY)
+
+### File to modify:
+- `client/src/pages/InventoryPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { useNavigate }  from 'react-router-dom';
+import { useAuth }      from '../context/AuthContext';
+import api              from '../services/api';
+
+// ── Quantity progress bar ─────────────────────────────────────────
+function QtyBar({ current, initial, unit }: { current: number; initial: number; unit: string }) {
+  const pct   = Math.max(0, Math.min(100, (current / initial) * 100));
+  const color = pct > 50 ? 'bg-green-500' : pct > 20 ? 'bg-amber-500' : 'bg-red-500';
+  const label = pct > 50 ? 'Full' : pct > 20 ? 'Medium' : 'Low';
+  const badge = pct > 50
+    ? 'bg-green-100 text-green-700'
+    : pct > 20 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700';
+
+  return (
+    <div>
+      <div className="flex justify-between items-center mb-1">
+        <span className="text-xs text-gray-500">{current.toFixed(0)} / {initial} {unit}</span>
+        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${badge}`}>{label}</span>
+      </div>
+      <div className="w-full bg-gray-100 rounded-full h-1.5">
+        <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+// ── Add Bottle Modal ──────────────────────────────────────────────
+function AddBottleModal({
+  onClose, onSaved,
+}: { onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState({
+    rfidTag: '', chemicalName: '', description: '',
+    unit: 'ml', initialQty: '', location: '', supplier: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error,  setError]  = useState('');
+
+  const f = (k: keyof typeof form) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setForm(p => ({ ...p, [k]: e.target.value }));
+
+  const handleSave = async () => {
+    if (!form.rfidTag || !form.chemicalName || !form.initialQty) {
+      setError('RFID Tag, Chemical Name and Initial Quantity are required');
+      return;
+    }
+    setSaving(true); setError('');
+    try {
+      await api.post('/inventory', { ...form, initialQty: Number(form.initialQty) });
+      onSaved();
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Failed to add bottle');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <h2 className="font-semibold text-gray-900">Add Chemical Bottle</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4">
+          {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+
+          {[
+            { k: 'rfidTag',      label: 'RFID Tag *',       ph: 'e.g. A1B2C3D4' },
+            { k: 'chemicalName', label: 'Chemical Name *',  ph: 'e.g. Hydrochloric Acid' },
+            { k: 'description',  label: 'Description',      ph: 'Optional notes' },
+            { k: 'location',     label: 'Location',         ph: 'e.g. Shelf A-1' },
+            { k: 'supplier',     label: 'Supplier',         ph: 'e.g. LabChem Ltd' },
+          ].map(({ k, label, ph }) => (
+            <div key={k}>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+              <input
+                value={(form as any)[k]}
+                onChange={f(k as any)}
+                placeholder={ph}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                           focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          ))}
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Initial Quantity *</label>
+              <input
+                type="number" min="0"
+                value={form.initialQty}
+                onChange={f('initialQty')}
+                placeholder="e.g. 1000"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                           focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Unit</label>
+              <input
+                value={form.unit}
+                onChange={f('unit')}
+                placeholder="ml, g, L"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                           focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+        </div>
+        <div className="flex justify-end gap-3 px-6 pb-6">
+          <button onClick={onClose}
+            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50">
+            Cancel
+          </button>
+          <button onClick={handleSave} disabled={saving}
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg
+                       hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-2">
+            {saving && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Add Bottle
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────
+export default function InventoryPage() {
+  const [bottles,  setBottles]  = useState<any[]>([]);
+  const [search,   setSearch]   = useState('');
+  const [filter,   setFilter]   = useState<'all' | 'low' | 'out'>('all');
+  const [loading,  setLoading]  = useState(true);
+  const [showAdd,  setShowAdd]  = useState(false);
+  const { isAdmin } = useAuth();
+  const navigate    = useNavigate();
+
+  const fetchBottles = async () => {
+    try {
+      const res = await api.get('/inventory');
+      setBottles(res.data.data);
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchBottles(); }, []);
+
+  const filtered = bottles.filter(b => {
+    const matchSearch = b.chemicalName.toLowerCase().includes(search.toLowerCase()) ||
+                        b.rfidTag.toLowerCase().includes(search.toLowerCase());
+    const pct = (b.currentQty / b.initialQty) * 100;
+    if (filter === 'low' && pct >= b.lowStockPct) return false;
+    return matchSearch;
+  });
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-3 justify-between">
+        <div className="flex items-center gap-3 flex-wrap">
+          <input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search chemicals or RFID…"
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-60
+                       focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <div className="flex gap-1">
+            {(['all', 'low'] as const).map(f => (
+              <button key={f}
+                onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors
+                  ${filter === f ? 'bg-emerald-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                {f === 'all' ? 'All' : 'Low Stock'}
+              </button>
+            ))}
+          </div>
+        </div>
+        {isAdmin && (
+          <button onClick={() => setShowAdd(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium
+                       px-4 py-2 rounded-lg transition-colors">
+            + Add Chemical
+          </button>
+        )}
+      </div>
+
+      {/* Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        {filtered.map(b => (
+          <div
+            key={b.id}
+            onClick={() => navigate(`/inventory/${b.id}`)}
+            className="bg-white rounded-xl border border-gray-100 shadow-sm p-5
+                       cursor-pointer hover:shadow-md transition-shadow"
+          >
+            <div className="flex items-start justify-between mb-3">
+              <div className="flex-1 min-w-0">
+                <h3 className="font-semibold text-gray-900 truncate">{b.chemicalName}</h3>
+                <p className="text-xs text-gray-400 font-mono mt-0.5">{b.rfidTag}</p>
+              </div>
+              {b.location && (
+                <span className="text-xs text-gray-400 ml-2 shrink-0">📍 {b.location}</span>
+              )}
+            </div>
+            <QtyBar current={b.currentQty} initial={b.initialQty} unit={b.unit} />
+          </div>
+        ))}
+      </div>
+
+      {filtered.length === 0 && (
+        <div className="text-center py-20 text-gray-400">
+          <p className="text-5xl mb-4">🧪</p>
+          <p className="text-sm">No chemicals found</p>
+        </div>
+      )}
+
+      {showAdd && (
+        <AddBottleModal
+          onClose={() => setShowAdd(false)}
+          onSaved={() => { setShowAdd(false); fetchBottles(); }}
+        />
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 10 — Logs Page (MODIFY)
+
+### File to modify:
+- `client/src/pages/LogsPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useState, useEffect, useCallback } from 'react';
+import api from '../services/api';
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = {
+    ACTIVE:   'bg-blue-100  text-blue-700',
+    RETURNED: 'bg-green-100 text-green-700',
+    OVERDUE:  'bg-red-100   text-red-700',
+  };
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap
+      ${map[status] ?? 'bg-gray-100 text-gray-600'}`}>
+      {status}
+    </span>
+  );
+}
+
+export default function LogsPage() {
+  const [logs,    setLogs]    = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [page,    setPage]    = useState(1);
+  const [total,   setTotal]   = useState(0);
+  const [filters, setFilters] = useState({
+    status: '', department: '', from: '', to: '',
+  });
+
+  const LIMIT = 25;
+
+  const fetchLogs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const p = new URLSearchParams({ page: String(page), limit: String(LIMIT) });
+      if (filters.status)     p.set('status',     filters.status);
+      if (filters.department) p.set('department', filters.department);
+      if (filters.from)       p.set('from',       filters.from);
+      if (filters.to)         p.set('to',         filters.to);
+
+      const res = await api.get(`/logs?${p.toString()}`);
+      setLogs(res.data.data);
+      setTotal(res.data.meta?.total ?? 0);
+    } catch {} finally {
+      setLoading(false);
+    }
+  }, [page, filters]);
+
+  useEffect(() => { fetchLogs(); }, [fetchLogs]);
+
+  const clearFilters = () => {
+    setFilters({ status: '', department: '', from: '', to: '' });
+    setPage(1);
+  };
+
+  const totalPages = Math.ceil(total / LIMIT);
+
+  return (
+    <div className="space-y-4">
+
+      {/* Filters */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+        <div className="flex flex-wrap gap-3 items-end">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Status</label>
+            <select
+              value={filters.status}
+              onChange={e => { setFilters(p => ({...p, status: e.target.value})); setPage(1); }}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All</option>
+              <option value="ACTIVE">Active</option>
+              <option value="RETURNED">Returned</option>
+              <option value="OVERDUE">Overdue</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">From</label>
+            <input type="date" value={filters.from}
+              onChange={e => { setFilters(p => ({...p, from: e.target.value})); setPage(1); }}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">To</label>
+            <input type="date" value={filters.to}
+              onChange={e => { setFilters(p => ({...p, to: e.target.value})); setPage(1); }}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <button onClick={clearFilters}
+            className="px-3 py-2 text-sm text-gray-600 bg-white border border-gray-300 rounded-lg hover:bg-gray-50">
+            Clear
+          </button>
+          <span className="ml-auto text-xs text-gray-400 self-end pb-2">{total} records</span>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        {loading ? (
+          <div className="flex items-center justify-center h-48">
+            <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-100 bg-gray-50">
+                  {['Student', 'Roll No', 'Dept', 'Chemical', 'Taken', 'Returned',
+                    'Used', 'Processed By', 'Status'].map(h => (
+                    <th key={h}
+                      className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {logs.map(log => (
+                  <tr key={log.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 font-medium whitespace-nowrap">{log.student?.name}</td>
+                    <td className="px-4 py-3 text-gray-500 font-mono text-xs">{log.student?.rollNo}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">{log.student?.department}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{log.bottle?.chemicalName}</td>
+                    <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                      {new Date(log.timeTaken).toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                      {log.timeReturned ? new Date(log.timeReturned).toLocaleString() : '—'}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {log.quantityUsed != null
+                        ? `${Number(log.quantityUsed).toFixed(1)} ${log.bottle?.unit}`
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-gray-500 text-xs">{log.labIncharge?.name}</td>
+                    <td className="px-4 py-3"><StatusBadge status={log.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            {logs.length === 0 && (
+              <p className="text-center text-gray-400 py-14 text-sm">No logs found for the selected filters</p>
+            )}
+          </div>
+        )}
+
+        {/* Pagination */}
+        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100">
+          <p className="text-xs text-gray-500">
+            {total === 0 ? 'No results' : `${(page - 1) * LIMIT + 1}–${Math.min(page * LIMIT, total)} of ${total}`}
+          </p>
+          <div className="flex gap-2">
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage(p => p - 1)}
+              className="px-3 py-1.5 text-xs border border-gray-300 rounded-lg disabled:opacity-40 hover:bg-gray-50"
+            >
+              ← Prev
+            </button>
+            <span className="px-3 py-1.5 text-xs text-gray-500">
+              {page} / {Math.max(1, totalPages)}
+            </span>
+            <button
+              disabled={page >= totalPages}
+              onClick={() => setPage(p => p + 1)}
+              className="px-3 py-1.5 text-xs border border-gray-300 rounded-lg disabled:opacity-40 hover:bg-gray-50"
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 11 — Alerts Page (NO CHANGE NEEDED)
+
+The AlertsPage you built in Phase 11 already works.
+If you haven't built it yet, create `client/src/pages/AlertsPage.tsx`:
+
+```tsx
+import { useState, useEffect } from 'react';
+import { useSocket } from '../hooks/useSocket';
+import { useAuth }   from '../context/AuthContext';
+import api           from '../services/api';
+
+type AlertFilter = 'ALL' | 'UNRESOLVED' | 'RESOLVED';
+
+function SeverityBadge({ s }: { s: string }) {
+  const map: Record<string, string> = {
+    INFO:    'bg-blue-100  text-blue-700',
+    WARNING: 'bg-amber-100 text-amber-700',
+    DANGER:  'bg-red-100   text-red-700',
+  };
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${map[s] ?? 'bg-gray-100 text-gray-600'}`}>
+      {s}
+    </span>
+  );
+}
+
+const TYPE_ICON: Record<string, string> = {
+  UNAUTHORIZED_ACCESS: '🚫',
+  LOW_STOCK:           '📉',
+  NOT_RETURNED:        '⏰',
+  LEAKAGE:             '💧',
+  ANOMALY:             '⚠️',
+};
+
+export default function AlertsPage() {
+  const [alerts,  setAlerts]  = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab,     setTab]     = useState<AlertFilter>('UNRESOLVED');
+  const { isAdmin } = useAuth();
+  const { on }      = useSocket();
+
+  const fetchAlerts = async (f: AlertFilter) => {
+    setLoading(true);
+    try {
+      const q = f === 'ALL' ? '' : f === 'UNRESOLVED' ? '?isResolved=false' : '?isResolved=true';
+      const res = await api.get(`/alerts${q}`);
+      setAlerts(res.data.data);
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchAlerts(tab); }, [tab]);
+
+  useEffect(() => {
+    const unsub = on('alert_triggered', (a: any) => {
+      if (tab !== 'RESOLVED') setAlerts(prev => [a, ...prev]);
+    });
+    return unsub;
+  }, [tab]);
+
+  const handleResolve = async (id: string) => {
+    await api.patch(`/alerts/${id}/resolve`);
+    setAlerts(prev => prev.map(a => a.id === id ? { ...a, isResolved: true } : a));
+  };
+
+  return (
+    <div className="space-y-4">
+
+      {/* Tab filter */}
+      <div className="flex gap-2">
+        {(['ALL', 'UNRESOLVED', 'RESOLVED'] as AlertFilter[]).map(f => (
+          <button key={f} onClick={() => setTab(f)}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors
+              ${tab === f
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+            {f}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center h-48">
+          <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+        </div>
+      ) : alerts.length === 0 ? (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-16 text-center text-gray-400">
+          <p className="text-5xl mb-4">✅</p>
+          <p className="text-sm">No alerts in this category</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {alerts.map(alert => (
+            <div key={alert.id}
+              className={`bg-white rounded-xl border shadow-sm p-4
+                ${alert.severity === 'DANGER'  ? 'border-red-100'   :
+                  alert.severity === 'WARNING' ? 'border-amber-100' : 'border-gray-100'}
+                ${alert.isResolved ? 'opacity-60' : ''}`}>
+              <div className="flex items-start gap-4">
+                <span className="text-2xl shrink-0 mt-0.5">
+                  {TYPE_ICON[alert.type] ?? '⚠️'}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <SeverityBadge s={alert.severity} />
+                    <span className="text-xs text-gray-400">
+                      {alert.type.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <p className="text-sm text-gray-800">{alert.message}</p>
+                  <p className="text-xs text-gray-400 mt-1">
+                    {new Date(alert.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="shrink-0">
+                  {alert.isResolved ? (
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-medium">
+                      Resolved
+                    </span>
+                  ) : isAdmin ? (
+                    <button onClick={() => handleResolve(alert.id)}
+                      className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600
+                                 hover:bg-gray-50 transition-colors">
+                      Resolve
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 12 — Students Management Page (NEW)
+
+### Files to create:
+- `client/src/pages/StudentsPage.tsx` — CREATE
+- `client/src/pages/StudentDetailPage.tsx` — CREATE
+
+---
+
+### `client/src/pages/StudentsPage.tsx` — CREATE NEW FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import api from '../services/api';
+
+// ── Add Student Modal ─────────────────────────────────────────────
+function AddStudentModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState({
+    name: '', rollNo: '', email: '', batch: '', department: '', phone: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error,  setError]  = useState('');
+
+  const f = (k: keyof typeof form) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => setForm(p => ({ ...p, [k]: e.target.value }));
+
+  const handleSave = async () => {
+    if (!form.name || !form.rollNo || !form.batch || !form.department) {
+      setError('Name, Roll No, Batch and Department are required');
+      return;
+    }
+    setSaving(true); setError('');
+    try {
+      await api.post('/students', form);
+      onSaved();
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Failed to add student');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 sticky top-0 bg-white">
+          <h2 className="font-semibold text-gray-900">Add Student</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4">
+          {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+          <div className="grid grid-cols-2 gap-4">
+            {[
+              { k: 'name',       label: 'Full Name *',   ph: 'Ali Hassan',      span: 2 },
+              { k: 'rollNo',     label: 'Roll Number *', ph: '21-CS-45',        span: 1 },
+              { k: 'email',      label: 'Email',         ph: 'ali@student.edu', span: 1 },
+              { k: 'batch',      label: 'Batch *',       ph: '2021-2025',       span: 1 },
+              { k: 'department', label: 'Department *',  ph: 'Computer Science',span: 1 },
+              { k: 'phone',      label: 'Phone',         ph: '+92-300-0000000', span: 2 },
+            ].map(({ k, label, ph, span }) => (
+              <div key={k} className={span === 2 ? 'col-span-2' : ''}>
+                <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+                <input
+                  value={(form as any)[k]}
+                  onChange={f(k as any)}
+                  placeholder={ph}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400">Default password will be the roll number</p>
+        </div>
+        <div className="flex justify-end gap-3 px-6 pb-6">
+          <button onClick={onClose}
+            className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+            Cancel
+          </button>
+          <button onClick={handleSave} disabled={saving}
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg
+                       hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-2">
+            {saving && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Add Student
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Assign RFID Modal ─────────────────────────────────────────────
+function AssignRfidModal({
+  student, onClose, onSaved,
+}: { student: any; onClose: () => void; onSaved: () => void }) {
+  const [rfid,   setRfid]   = useState(student.rfidTag ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error,  setError]  = useState('');
+
+  const handleSave = async () => {
+    if (!rfid.trim()) { setError('Enter a RFID tag'); return; }
+    setSaving(true); setError('');
+    try {
+      await api.patch(`/students/${student.id}/rfid`, { rfidTag: rfid.trim().toUpperCase() });
+      onSaved();
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Failed to assign RFID');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <h2 className="font-semibold text-gray-900">Assign RFID Card</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4">
+          <p className="text-sm text-gray-500">
+            Assigning card to: <span className="font-medium text-gray-900">{student.name}</span>
+            <br />
+            <span className="text-xs text-gray-400">{student.rollNo}</span>
+          </p>
+          {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">RFID Card UID</label>
+            <input
+              value={rfid}
+              onChange={e => setRfid(e.target.value.toUpperCase())}
+              placeholder="e.g. A3F2B1C4"
+              autoFocus
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p className="text-xs text-gray-400 mt-1">
+              Scan the card on the reader or type the UID from the back of the card.
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end gap-3 px-6 pb-6">
+          <button onClick={onClose}
+            className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+            Cancel
+          </button>
+          <button onClick={handleSave} disabled={saving}
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg
+                       hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-2">
+            {saving && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Assign Card
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────
+export default function StudentsPage() {
+  const [students, setStudents] = useState<any[]>([]);
+  const [loading,  setLoading]  = useState(true);
+  const [search,   setSearch]   = useState('');
+  const [showAdd,  setShowAdd]  = useState(false);
+  const [rfidTarget, setRfidTarget] = useState<any | null>(null);
+  const navigate = useNavigate();
+
+  const fetchStudents = async () => {
+    try {
+      const res = await api.get('/students');
+      setStudents(res.data.data);
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchStudents(); }, []);
+
+  const filtered = students.filter(s =>
+    s.name.toLowerCase().includes(search.toLowerCase()) ||
+    s.rollNo.toLowerCase().includes(search.toLowerCase()) ||
+    s.department.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const handleDeactivate = async (id: string, name: string) => {
+    if (!confirm(`Deactivate ${name}? They will no longer be able to access the lab.`)) return;
+    await api.delete(`/students/${id}`);
+    fetchStudents();
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+
+      {/* Toolbar */}
+      <div className="flex items-center justify-between gap-3">
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search by name, roll no, or department…"
+          className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-72
+                     focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        />
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-gray-400">{filtered.length} students</span>
+          <button onClick={() => setShowAdd(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium
+                       px-4 py-2 rounded-lg transition-colors">
+            + Add Student
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50">
+                {['Student', 'Roll No', 'Dept / Batch', 'RFID Card',
+                  'Uses', 'Last Scan', 'Status', 'Actions'].map(h => (
+                  <th key={h}
+                    className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-50">
+              {filtered.map(s => (
+                <tr key={s.id} className="hover:bg-gray-50">
+                  {/* Avatar + Name */}
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700
+                                      flex items-center justify-center text-xs font-bold shrink-0">
+                        {s.name[0].toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="font-medium text-gray-900">{s.name}</p>
+                        <p className="text-xs text-gray-400">{s.email ?? '—'}</p>
+                      </div>
+                    </div>
+                  </td>
+                  {/* Roll No */}
+                  <td className="px-4 py-3 font-mono text-xs text-gray-600">{s.rollNo}</td>
+                  {/* Dept / Batch */}
+                  <td className="px-4 py-3">
+                    <p className="text-xs text-gray-700">{s.department}</p>
+                    <p className="text-xs text-gray-400">{s.batch}</p>
+                  </td>
+                  {/* RFID */}
+                  <td className="px-4 py-3">
+                    {s.rfidTag
+                      ? <span className="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-medium font-mono">{s.rfidTag}</span>
+                      : <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Not Assigned</span>}
+                  </td>
+                  {/* Uses */}
+                  <td className="px-4 py-3 text-center text-gray-700">
+                    {s._count?.transactions ?? 0}
+                  </td>
+                  {/* Last scan */}
+                  <td className="px-4 py-3 text-xs text-gray-400 whitespace-nowrap">
+                    {s.lastRfidScan
+                      ? new Date(s.lastRfidScan).toLocaleDateString()
+                      : 'Never'}
+                  </td>
+                  {/* Status */}
+                  <td className="px-4 py-3">
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+                      ${s.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                      {s.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  {/* Actions */}
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => navigate(`/students/${s.id}`)}
+                        className="text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium">
+                        View
+                      </button>
+                      <button onClick={() => setRfidTarget(s)}
+                        className="text-xs px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 font-medium">
+                        RFID
+                      </button>
+                      {s.isActive && (
+                        <button onClick={() => handleDeactivate(s.id, s.name)}
+                          className="text-xs px-2.5 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-medium">
+                          Deactivate
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {filtered.length === 0 && (
+            <p className="text-center text-gray-400 py-14 text-sm">No students found</p>
+          )}
+        </div>
+      </div>
+
+      {showAdd && (
+        <AddStudentModal
+          onClose={() => setShowAdd(false)}
+          onSaved={() => { setShowAdd(false); fetchStudents(); }}
+        />
+      )}
+
+      {rfidTarget && (
+        <AssignRfidModal
+          student={rfidTarget}
+          onClose={() => setRfidTarget(null)}
+          onSaved={() => { setRfidTarget(null); fetchStudents(); }}
+        />
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+### `client/src/pages/StudentDetailPage.tsx` — CREATE NEW FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import api from '../services/api';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid,
+  Tooltip, ResponsiveContainer,
+} from 'recharts';
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = {
+    ACTIVE:   'bg-blue-100  text-blue-700',
+    RETURNED: 'bg-green-100 text-green-700',
+    OVERDUE:  'bg-red-100   text-red-700',
+  };
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+      ${map[status] ?? 'bg-gray-100 text-gray-600'}`}>
+      {status}
+    </span>
+  );
+}
+
+export default function StudentDetailPage() {
+  const { id }     = useParams<{ id: string }>();
+  const navigate   = useNavigate();
+  const [student,  setStudent]  = useState<any>(null);
+  const [history,  setHistory]  = useState<any[]>([]);
+  const [loading,  setLoading]  = useState(true);
+
+  useEffect(() => {
+    Promise.all([
+      api.get(`/students/${id}`),
+      api.get(`/students/${id}/history`),
+    ])
+      .then(([sRes, hRes]) => {
+        setStudent(sRes.data.data);
+        setHistory(hRes.data.data);
+      })
+      .catch(() => navigate('/students'))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!student) return null;
+
+  // Chart: top 5 chemicals used most
+  const chemUsage: Record<string, number> = {};
+  history.forEach(tx => {
+    const name = tx.bottle?.chemicalName ?? 'Unknown';
+    chemUsage[name] = (chemUsage[name] ?? 0) + (tx.quantityUsed ?? 0);
+  });
+  const chartData = Object.entries(chemUsage)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([name, qty]) => ({ name, qty: Number(qty.toFixed(1)) }));
+
+  const totalQty = history.reduce((s, t) => s + (t.quantityUsed ?? 0), 0);
+
+  return (
+    <div className="space-y-6">
+
+      {/* Back */}
+      <button onClick={() => navigate('/students')}
+        className="text-sm text-gray-400 hover:text-gray-600">
+        ← Back to Students
+      </button>
+
+      {/* Student info card */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 flex flex-wrap gap-6 items-center">
+        <div className="w-16 h-16 rounded-full bg-emerald-500 text-white flex items-center
+                        justify-center text-2xl font-bold shrink-0">
+          {student.name[0].toUpperCase()}
+        </div>
+        <div className="flex-1 min-w-0">
+          <h1 className="text-xl font-bold text-gray-900">{student.name}</h1>
+          <p className="text-gray-500 text-sm mt-0.5">
+            {student.rollNo} · {student.department} · {student.batch}
+          </p>
+          {student.email && <p className="text-xs text-gray-400 mt-0.5">{student.email}</p>}
+        </div>
+        <div className="flex flex-col items-end gap-2">
+          <span className={`text-xs px-3 py-1 rounded-full font-medium
+            ${student.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+            {student.isActive ? 'Active' : 'Inactive'}
+          </span>
+          {student.rfidTag
+            ? <span className="text-xs px-3 py-1 rounded-full bg-blue-100 text-blue-700 font-mono">{student.rfidTag}</span>
+            : <span className="text-xs px-3 py-1 rounded-full bg-amber-100 text-amber-700">No RFID</span>}
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {[
+          { label: 'Total Uses',     value: history.length },
+          { label: 'Total Qty Used', value: `${totalQty.toFixed(1)} units` },
+          { label: 'Last Scan',      value: student.lastRfidScan
+              ? new Date(student.lastRfidScan).toLocaleDateString()
+              : 'Never' },
+        ].map(k => (
+          <div key={k.label}
+            className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 text-center">
+            <p className="text-2xl font-bold text-gray-900">{k.value}</p>
+            <p className="text-sm text-gray-500 mt-1">{k.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Chart */}
+      {chartData.length > 0 && (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h2 className="font-semibold text-gray-800 mb-4">Most Used Chemicals</h2>
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart data={chartData} layout="vertical"
+              margin={{ top: 0, right: 20, left: 10, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis type="number" tick={{ fontSize: 11 }} />
+              <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={120} />
+              <Tooltip />
+              <Bar dataKey="qty" fill="#10b981" radius={[0,4,4,0]} name="Qty used" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* History table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="px-6 py-4 border-b border-gray-50">
+          <h2 className="font-semibold text-gray-800">Full Usage History ({history.length})</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50">
+                {['Chemical', 'Qty Used', 'Purpose', 'Taken', 'Returned', 'Processed By', 'Status'].map(h => (
+                  <th key={h}
+                    className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-50">
+              {history.map(tx => (
+                <tr key={tx.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3 font-medium">{tx.bottle?.chemicalName}</td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {tx.quantityUsed != null
+                      ? `${Number(tx.quantityUsed).toFixed(1)} ${tx.bottle?.unit}`
+                      : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{tx.purpose ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {new Date(tx.timeTaken).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {tx.timeReturned ? new Date(tx.timeReturned).toLocaleString() : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{tx.labIncharge?.name}</td>
+                  <td className="px-4 py-3"><StatusBadge status={tx.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {history.length === 0 && (
+            <p className="text-center text-gray-400 py-12 text-sm">No usage history</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 13 — Lab Incharges Page (NEW)
+
+### File to create: `client/src/pages/InchargesPage.tsx`
+
+```tsx
+import { useState, useEffect } from 'react';
+import api from '../services/api';
+
+function AddInchargeModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState({
+    name: '', email: '', employeeId: '', department: '', phone: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error,  setError]  = useState('');
+
+  const f = (k: keyof typeof form) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => setForm(p => ({ ...p, [k]: e.target.value }));
+
+  const handleSave = async () => {
+    if (!form.name || !form.email) { setError('Name and Email are required'); return; }
+    setSaving(true); setError('');
+    try {
+      await api.post('/incharges', form);
+      onSaved();
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Failed to add incharge');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <h2 className="font-semibold text-gray-900">Add Lab Incharge</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
+        </div>
+        <div className="p-6 space-y-4">
+          {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+          {[
+            { k: 'name',       label: 'Full Name *',   ph: 'Dr. Ahmed Khan'     },
+            { k: 'email',      label: 'Email *',       ph: 'ahmed@lab.edu'      },
+            { k: 'employeeId', label: 'Employee ID',   ph: 'EMP-001'            },
+            { k: 'department', label: 'Department',    ph: 'Chemistry'          },
+            { k: 'phone',      label: 'Phone',         ph: '+92-300-0000000'    },
+          ].map(({ k, label, ph }) => (
+            <div key={k}>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+              <input
+                value={(form as any)[k]}
+                onChange={f(k as any)}
+                placeholder={ph}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                           focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          ))}
+          <p className="text-xs text-gray-400">Default password: incharge123</p>
+        </div>
+        <div className="flex justify-end gap-3 px-6 pb-6">
+          <button onClick={onClose}
+            className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+            Cancel
+          </button>
+          <button onClick={handleSave} disabled={saving}
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg
+                       hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-2">
+            {saving && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Add Incharge
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function InchargesPage() {
+  const [incharges, setIncharges] = useState<any[]>([]);
+  const [loading,   setLoading]   = useState(true);
+  const [showAdd,   setShowAdd]   = useState(false);
+
+  const fetchIncharges = async () => {
+    try {
+      const res = await api.get('/incharges');
+      setIncharges(res.data.data);
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchIncharges(); }, []);
+
+  const handleDeactivate = async (id: string, name: string) => {
+    if (!confirm(`Deactivate ${name}?`)) return;
+    await api.delete(`/incharges/${id}`);
+    fetchIncharges();
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <button onClick={() => setShowAdd(true)}
+          className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium
+                     px-4 py-2 rounded-lg transition-colors">
+          + Add Lab Incharge
+        </button>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50">
+                {['Name', 'Email', 'Employee ID', 'Department', 'Transactions', 'Last Login', 'Status', 'Actions'].map(h => (
+                  <th key={h}
+                    className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-50">
+              {incharges.map(i => (
+                <tr key={i.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-purple-100 text-purple-700
+                                      flex items-center justify-center text-xs font-bold shrink-0">
+                        {i.name[0].toUpperCase()}
+                      </div>
+                      <span className="font-medium text-gray-900">{i.name}</span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{i.email}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{i.employeeId ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{i.department ?? '—'}</td>
+                  <td className="px-4 py-3 text-center">{i._count?.transactions ?? 0}</td>
+                  <td className="px-4 py-3 text-xs text-gray-400 whitespace-nowrap">
+                    {i.lastLogin ? new Date(i.lastLogin).toLocaleDateString() : 'Never'}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+                      ${i.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                      {i.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {i.isActive && (
+                      <button onClick={() => handleDeactivate(i.id, i.name)}
+                        className="text-xs px-2.5 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-medium">
+                        Deactivate
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {incharges.length === 0 && (
+            <p className="text-center text-gray-400 py-14 text-sm">No lab incharges found</p>
+          )}
+        </div>
+      </div>
+
+      {showAdd && (
+        <AddInchargeModal
+          onClose={() => setShowAdd(false)}
+          onSaved={() => { setShowAdd(false); fetchIncharges(); }}
+        />
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 14 — Scan Session Page (NEW)
+
+### File to create: `client/src/pages/ScanSessionPage.tsx`
+
+```tsx
+import { useState, useRef } from 'react';
+import api from '../services/api';
+
+type Step = 1 | 2 | 3 | 4;
+
+interface ScanState {
+  student?:     any;
+  bottle?:      any;
+  transaction?: any;
+  quantityUsed?: number;
+  remainingQty?: number;
+}
+
+function StepIndicator({ current }: { current: Step }) {
+  const steps = [
+    { n: 1, label: 'Student Card' },
+    { n: 2, label: 'Chemical Bottle' },
+    { n: 3, label: 'Confirm' },
+    { n: 4, label: 'Done' },
+  ];
+  return (
+    <div className="flex items-center">
+      {steps.map((s, i) => (
+        <div key={s.n} className="flex items-center">
+          <div className="flex flex-col items-center">
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold
+              border-2 transition-all
+              ${current > s.n  ? 'bg-emerald-500 border-emerald-500 text-white'   :
+                current === s.n ? 'bg-white border-emerald-500 text-emerald-600 ring-4 ring-emerald-100' :
+                                  'bg-white border-gray-300 text-gray-400'}`}>
+              {current > s.n ? '✓' : s.n}
+            </div>
+            <span className={`text-xs mt-1 hidden sm:block
+              ${current === s.n ? 'text-emerald-600 font-medium' : 'text-gray-400'}`}>
+              {s.label}
+            </span>
+          </div>
+          {i < steps.length - 1 && (
+            <div className={`h-0.5 w-10 sm:w-16 mx-1 transition-colors
+              ${current > s.n ? 'bg-emerald-500' : 'bg-gray-200'}`} />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function ScanSessionPage() {
+  const [mode,   setMode]   = useState<'take' | 'return'>('take');
+  const [step,   setStep]   = useState<Step>(1);
+  const [data,   setData]   = useState<ScanState>({});
+  const [error,  setError]  = useState('');
+  const [loading,setLoading]= useState(false);
+
+  // Input refs for auto-focus
+  const studentInputRef = useRef<HTMLInputElement>(null);
+  const bottleInputRef  = useRef<HTMLInputElement>(null);
+
+  // Form values
+  const [studentRfid, setStudentRfid] = useState('');
+  const [bottleRfid,  setBottleRfid]  = useState('');
+  const [weight,      setWeight]      = useState('');
+  const [purpose,     setPurpose]     = useState('');
+  const [notes,       setNotes]       = useState('');
+
+  const reset = () => {
+    setStep(1); setData({}); setError('');
+    setStudentRfid(''); setBottleRfid(''); setWeight(''); setPurpose(''); setNotes('');
+    setTimeout(() => studentInputRef.current?.focus(), 100);
+  };
+
+  const changeMode = (m: 'take' | 'return') => { setMode(m); reset(); };
+
+  // Step 1: Verify student RFID
+  const handleStudentScan = async () => {
+    if (!studentRfid.trim()) { setError('Please enter the student RFID card UID'); return; }
+    setLoading(true); setError('');
+    try {
+      // We search students and match by rfidTag locally to avoid a dedicated endpoint
+      const res = await api.get('/students');
+      const found = res.data.data.find((s: any) =>
+        s.rfidTag?.toUpperCase() === studentRfid.trim().toUpperCase()
+      );
+      if (!found) {
+        setError('No student found with this RFID card. Please check the card or assign it in the Students section.');
+        setLoading(false);
+        return;
+      }
+      if (!found.isActive) {
+        setError('This student account is deactivated. Contact admin.');
+        setLoading(false);
+        return;
+      }
+      setData(prev => ({ ...prev, student: found }));
+      setStep(2);
+      setTimeout(() => bottleInputRef.current?.focus(), 100);
+    } catch {
+      setError('Failed to verify student. Check your connection.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 2: Scan bottle + weight → POST /scan/start
+  const handleBottleScan = async () => {
+    if (!bottleRfid.trim()) { setError('Please enter the bottle RFID tag'); return; }
+    if (!weight.trim() || isNaN(Number(weight))) { setError('Please enter a valid weight in grams'); return; }
+    setLoading(true); setError('');
+    try {
+      const res = await api.post('/scan/start', {
+        studentRfid:   studentRfid.trim().toUpperCase(),
+        bottleRfid:    bottleRfid.trim().toUpperCase(),
+        initialWeight: Number(weight),
+      });
+      setData(prev => ({ ...prev, ...res.data.data }));
+      setStep(3);
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Scan failed. Check RFID tags and try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Return flow step 2: complete scan → POST /scan/complete
+  const handleReturnComplete = async () => {
+    if (!data.transaction?.id) { setError('No active transaction found'); return; }
+    if (!weight.trim() || isNaN(Number(weight))) { setError('Please enter the final weight in grams'); return; }
+    setLoading(true); setError('');
+    try {
+      const res = await api.post('/scan/complete', {
+        transactionId: data.transaction.id,
+        finalWeight:   Number(weight),
+        purpose,
+        notes,
+      });
+      setData(prev => ({
+        ...prev,
+        quantityUsed: res.data.data.quantityUsed,
+        remainingQty: res.data.data.remainingQty,
+      }));
+      setStep(4);
+    } catch (err: any) {
+      setError(err.response?.data?.error ?? 'Failed to complete return');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-xl mx-auto space-y-6">
+
+      {/* Mode toggle */}
+      <div className="flex rounded-xl overflow-hidden border border-gray-200">
+        {(['take', 'return'] as const).map(m => (
+          <button key={m} onClick={() => changeMode(m)}
+            className={`flex-1 py-3 text-sm font-semibold transition-colors
+              ${mode === m
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+            {m === 'take' ? '📤 Chemical Take' : '📥 Chemical Return'}
+          </button>
+        ))}
+      </div>
+
+      {/* Step indicator */}
+      <div className="flex justify-center">
+        <StepIndicator current={step} />
+      </div>
+
+      {/* Error banner */}
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm flex gap-2">
+          <span className="shrink-0">⚠️</span>
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* ── STEP 1: Scan student card ─────────────────────────────── */}
+      {step === 1 && (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 space-y-5">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Step 1: Scan Student RFID Card</h2>
+            <p className="text-sm text-gray-400 mt-1">
+              Ask the student to place their RFID card on the reader, or type the UID manually.
+            </p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Student RFID Card UID</label>
+            <input
+              ref={studentInputRef}
+              value={studentRfid}
+              onChange={e => setStudentRfid(e.target.value.toUpperCase())}
+              onKeyDown={e => e.key === 'Enter' && handleStudentScan()}
+              placeholder="e.g. A3F2B1C4"
+              autoFocus
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-mono
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p className="text-xs text-gray-400 mt-1">Press Enter or click the button to verify</p>
+          </div>
+          <button
+            onClick={handleStudentScan}
+            disabled={loading}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400
+                       text-white font-semibold py-3 rounded-lg flex items-center justify-center gap-2"
+          >
+            {loading && <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Verify Student →
+          </button>
+        </div>
+      )}
+
+      {/* Student confirmed banner (shown in steps 2+) */}
+      {step >= 2 && data.student && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-4">
+          <div className="w-10 h-10 rounded-full bg-emerald-500 text-white flex items-center
+                          justify-center font-bold shrink-0">
+            {data.student.name[0].toUpperCase()}
+          </div>
+          <div>
+            <p className="font-semibold text-emerald-900">{data.student.name}</p>
+            <p className="text-sm text-emerald-600">
+              {data.student.rollNo} · {data.student.department} · {data.student.batch}
+            </p>
+          </div>
+          <span className="ml-auto text-xs px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-700 font-medium">
+            ✓ Verified
+          </span>
+        </div>
+      )}
+
+      {/* ── STEP 2 (TAKE): Scan bottle + initial weight ───────────── */}
+      {step === 2 && mode === 'take' && (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 space-y-5">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Step 2: Scan Chemical Bottle</h2>
+            <p className="text-sm text-gray-400 mt-1">
+              Scan the RFID tag on the bottle and place it on the load cell to read weight.
+            </p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Bottle RFID Tag</label>
+            <input
+              ref={bottleInputRef}
+              value={bottleRfid}
+              onChange={e => setBottleRfid(e.target.value.toUpperCase())}
+              placeholder="e.g. B4C3D2E1"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-mono
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Initial Weight (grams)</label>
+            <input
+              type="number"
+              value={weight}
+              onChange={e => setWeight(e.target.value)}
+              placeholder="e.g. 850"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p className="text-xs text-gray-400 mt-1">Read from the load cell display</p>
+          </div>
+          <div className="flex gap-3">
+            <button onClick={() => { setStep(1); setError(''); }}
+              className="px-4 py-2.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+              ← Back
+            </button>
+            <button onClick={handleBottleScan} disabled={loading}
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400
+                         text-white font-semibold py-2.5 rounded-lg flex items-center justify-center gap-2">
+              {loading && <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+              Confirm & Record →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── STEP 2 (RETURN): Scan bottle + final weight ──────────── */}
+      {step === 2 && mode === 'return' && (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 space-y-5">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Step 2: Return Bottle</h2>
+            <p className="text-sm text-gray-400 mt-1">
+              Scan the bottle and record its final weight on the load cell.
+            </p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Bottle RFID Tag</label>
+            <input
+              ref={bottleInputRef}
+              value={bottleRfid}
+              onChange={e => setBottleRfid(e.target.value.toUpperCase())}
+              placeholder="e.g. B4C3D2E1"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-mono
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Final Weight (grams)</label>
+            <input
+              type="number"
+              value={weight}
+              onChange={e => setWeight(e.target.value)}
+              placeholder="e.g. 720"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Purpose <span className="text-gray-400 font-normal">(optional)</span>
+            </label>
+            <input
+              value={purpose}
+              onChange={e => setPurpose(e.target.value)}
+              placeholder="e.g. Titration experiment"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Notes <span className="text-gray-400 font-normal">(optional)</span>
+            </label>
+            <input
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              placeholder="Any observations"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm
+                         focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div className="flex gap-3">
+            <button onClick={() => { setStep(1); setError(''); }}
+              className="px-4 py-2.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">
+              ← Back
+            </button>
+            <button onClick={handleReturnComplete} disabled={loading}
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400
+                         text-white font-semibold py-2.5 rounded-lg flex items-center justify-center gap-2">
+              {loading && <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+              Complete Return →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── STEP 3 (TAKE): Summary before done ────────────────────── */}
+      {step === 3 && mode === 'take' && data.transaction && (
+        <div className="bg-white rounded-xl border border-green-200 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <span className="text-3xl">✅</span>
+            <div>
+              <h2 className="text-lg font-semibold text-green-800">Transaction Recorded!</h2>
+              <p className="text-sm text-green-600">The chemical has been checked out successfully.</p>
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-lg divide-y divide-gray-100">
+            {[
+              { label: 'Student',        value: data.transaction.student?.name },
+              { label: 'Roll No',        value: data.transaction.student?.rollNo },
+              { label: 'Chemical',       value: data.transaction.bottle?.chemicalName },
+              { label: 'Initial Weight', value: `${weight} g` },
+              { label: 'Time',           value: new Date().toLocaleTimeString() },
+            ].map(row => (
+              <div key={row.label} className="flex justify-between px-4 py-2.5 text-sm">
+                <span className="text-gray-500">{row.label}</span>
+                <span className="font-medium text-gray-900">{row.value}</span>
+              </div>
+            ))}
+          </div>
+
+          <button onClick={reset}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold
+                       py-3 rounded-lg">
+            Start New Scan →
+          </button>
+        </div>
+      )}
+
+      {/* ── STEP 4 (RETURN): Return complete ─────────────────────── */}
+      {step === 4 && (
+        <div className="bg-white rounded-xl border border-green-200 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <span className="text-3xl">✅</span>
+            <div>
+              <h2 className="text-lg font-semibold text-green-800">Return Completed!</h2>
+              <p className="text-sm text-green-600">Chemical usage has been recorded successfully.</p>
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-lg divide-y divide-gray-100">
+            {[
+              { label: 'Student',        value: data.student?.name },
+              { label: 'Chemical',       value: data.transaction?.bottle?.chemicalName },
+              { label: 'Quantity Used',  value: data.quantityUsed != null ? `${Number(data.quantityUsed).toFixed(2)} g` : '—' },
+              { label: 'Remaining',      value: data.remainingQty != null ? `${Number(data.remainingQty).toFixed(1)} units` : '—' },
+            ].map(row => (
+              <div key={row.label} className="flex justify-between px-4 py-2.5 text-sm">
+                <span className="text-gray-500">{row.label}</span>
+                <span className="font-medium text-gray-900">{row.value}</span>
+              </div>
+            ))}
+          </div>
+
+          <button onClick={reset}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold
+                       py-3 rounded-lg">
+            Start New Scan →
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 15 — Student Portal Pages (NEW)
+
+### File to create: `client/src/pages/MyHistoryPage.tsx`
+
+```tsx
+import { useState, useEffect } from 'react';
+import api from '../services/api';
+
+export default function MyHistoryPage() {
+  const [transactions, setTransactions] = useState<any[]>([]);
+  const [loading,      setLoading]      = useState(true);
+  const [search,       setSearch]       = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  useEffect(() => {
+    api.get('/my/history')
+      .then(res => setTransactions(res.data.data))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filtered = transactions.filter(t => {
+    const matchSearch = !search ||
+      t.bottle?.chemicalName.toLowerCase().includes(search.toLowerCase());
+    const matchStatus = !statusFilter || t.status === statusFilter;
+    return matchSearch && matchStatus;
+  });
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-blue-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+
+      {/* Filters */}
+      <div className="flex flex-wrap gap-3 items-center">
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search by chemical name…"
+          className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-60
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+          className="border border-gray-300 rounded-lg px-3 py-2 text-sm
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="">All Status</option>
+          <option value="ACTIVE">Active</option>
+          <option value="RETURNED">Returned</option>
+          <option value="OVERDUE">Overdue</option>
+        </select>
+        <span className="text-xs text-gray-400 ml-auto">{filtered.length} records</span>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50">
+                {['Chemical', 'Qty Used', 'Purpose', 'Date Taken', 'Date Returned', 'Status'].map(h => (
+                  <th key={h}
+                    className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-50">
+              {filtered.map(tx => (
+                <tr key={tx.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3 font-medium">{tx.bottle?.chemicalName}</td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {tx.quantityUsed != null
+                      ? `${Number(tx.quantityUsed).toFixed(1)} ${tx.bottle?.unit}`
+                      : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{tx.purpose ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {new Date(tx.timeTaken).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {tx.timeReturned ? new Date(tx.timeReturned).toLocaleString() : '—'}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+                      ${tx.status === 'RETURNED' ? 'bg-green-100 text-green-700' :
+                        tx.status === 'OVERDUE'  ? 'bg-red-100   text-red-700'   :
+                                                   'bg-blue-100  text-blue-700'}`}>
+                      {tx.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {filtered.length === 0 && (
+            <div className="text-center py-14 text-gray-400">
+              <p className="text-4xl mb-3">🧪</p>
+              <p className="text-sm">No chemical usage recorded yet</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+### File to create: `client/src/pages/MyProfilePage.tsx`
+
+```tsx
+import { useState, useEffect } from 'react';
+import api from '../services/api';
+
+export default function MyProfilePage() {
+  const [profile, setProfile] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.get('/my/profile')
+      .then(res => setProfile(res.data.data))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-blue-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!profile) return null;
+
+  const rows = [
+    { label: 'Full Name',    value: profile.name },
+    { label: 'Roll Number',  value: profile.rollNo },
+    { label: 'Email',        value: profile.email ?? '—' },
+    { label: 'Batch',        value: profile.batch },
+    { label: 'Department',   value: profile.department },
+    { label: 'Phone',        value: profile.phone ?? '—' },
+    { label: 'Total Uses',   value: profile._count?.transactions ?? 0 },
+    { label: 'Last Login',   value: profile.lastLogin
+        ? new Date(profile.lastLogin).toLocaleString() : 'Never' },
+    { label: 'Last Lab Visit', value: profile.lastRfidScan
+        ? new Date(profile.lastRfidScan).toLocaleString() : 'Never' },
+  ];
+
+  return (
+    <div className="max-w-md mx-auto space-y-4">
+
+      {/* Avatar */}
+      <div className="bg-gradient-to-r from-blue-600 to-blue-500 rounded-xl p-8 text-white text-center">
+        <div className="w-20 h-20 rounded-full bg-white/20 text-white flex items-center
+                        justify-center text-3xl font-bold mx-auto mb-4">
+          {profile.name?.[0]?.toUpperCase()}
+        </div>
+        <h2 className="text-xl font-bold">{profile.name}</h2>
+        <p className="text-blue-100 text-sm mt-1">
+          {profile.rollNo} · {profile.department}
+        </p>
+        <div className="mt-3">
+          {profile.rfidTag
+            ? <span className="text-xs px-3 py-1 rounded-full bg-white/20 font-mono">
+                💳 RFID: {profile.rfidTag}
+              </span>
+            : <span className="text-xs px-3 py-1 rounded-full bg-white/20 text-blue-100">
+                💳 No RFID Card Assigned
+              </span>}
+        </div>
+      </div>
+
+      {/* Details table */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="divide-y divide-gray-50">
+          {rows.map(row => (
+            <div key={row.label} className="flex justify-between items-center px-5 py-3">
+              <span className="text-sm text-gray-500">{row.label}</span>
+              <span className="text-sm font-medium text-gray-900">{String(row.value)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 16 — Bottle Detail Page (MINOR MODIFY)
+
+### File to modify: `client/src/pages/BottleDetailPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import api         from '../services/api';
+import {
+  AreaChart, Area, XAxis, YAxis, CartesianGrid,
+  Tooltip, ResponsiveContainer,
+} from 'recharts';
+
+function QtyBar({ current, initial, unit }: { current: number; initial: number; unit: string }) {
+  const pct   = Math.max(0, Math.min(100, (current / initial) * 100));
+  const color = pct > 50 ? 'bg-green-500' : pct > 20 ? 'bg-amber-500' : 'bg-red-500';
+  return (
+    <div>
+      <div className="flex justify-between text-xs text-gray-500 mb-1">
+        <span>{current.toFixed(0)} / {initial} {unit}</span>
+        <span>{pct.toFixed(0)}%</span>
+      </div>
+      <div className="w-full bg-gray-100 rounded-full h-2">
+        <div className={`h-2 rounded-full ${color}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export default function BottleDetailPage() {
+  const { id }     = useParams<{ id: string }>();
+  const navigate   = useNavigate();
+  const { isAdmin } = useAuth();
+
+  const [bottle,  setBottle]  = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.get(`/inventory/${id}`)
+      .then(res => setBottle(res.data.data))
+      .catch(() => navigate('/inventory'))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+  if (!bottle) return null;
+
+  const txs       = bottle.transactions ?? [];
+  const totalUsed = txs.reduce((s: number, t: any) => s + (t.quantityUsed ?? 0), 0);
+  const avgUsed   = txs.length ? totalUsed / txs.length : 0;
+  const pct       = (bottle.currentQty / bottle.initialQty) * 100;
+
+  // Build depletion chart — cumulative qty remaining over time
+  const chartData = txs
+    .slice()
+    .reverse()
+    .reduce((acc: any[], tx: any, idx: number) => {
+      const prev = acc[idx - 1]?.qty ?? bottle.initialQty;
+      acc.push({
+        date: new Date(tx.timeTaken).toLocaleDateString('en-GB', { day:'2-digit', month:'short' }),
+        qty:  Math.max(0, prev - (tx.quantityUsed ?? 0)),
+      });
+      return acc;
+    }, []);
+
+  return (
+    <div className="space-y-6">
+
+      {/* Back */}
+      <button onClick={() => navigate('/inventory')}
+        className="text-sm text-gray-400 hover:text-gray-600">
+        ← Back to Inventory
+      </button>
+
+      {/* Header */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+        <div className="flex flex-wrap gap-4 items-start justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">{bottle.chemicalName}</h1>
+            <div className="flex flex-wrap gap-3 mt-2 text-sm text-gray-500">
+              <span className="font-mono text-xs bg-gray-100 px-2 py-0.5 rounded">
+                RFID: {bottle.rfidTag}
+              </span>
+              {bottle.location && <span>📍 {bottle.location}</span>}
+              {bottle.supplier && <span>🏭 {bottle.supplier}</span>}
+            </div>
+            {bottle.description && (
+              <p className="text-sm text-gray-400 mt-2">{bottle.description}</p>
+            )}
+          </div>
+          <span className={`text-sm px-3 py-1.5 rounded-full font-medium
+            ${pct > 50 ? 'bg-green-100 text-green-700' :
+              pct > 20 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+            {pct > 50 ? 'Full' : pct > 20 ? 'Medium' : 'Low'}
+          </span>
+        </div>
+        <div className="mt-4">
+          <QtyBar current={bottle.currentQty} initial={bottle.initialQty} unit={bottle.unit} />
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {[
+          { label: 'Total Uses',     value: txs.length },
+          { label: 'Total Used',     value: `${totalUsed.toFixed(1)} ${bottle.unit}` },
+          { label: 'Avg per Use',    value: txs.length ? `${avgUsed.toFixed(1)} ${bottle.unit}` : '—' },
+        ].map(k => (
+          <div key={k.label}
+            className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 text-center">
+            <p className="text-2xl font-bold text-gray-900">{k.value}</p>
+            <p className="text-sm text-gray-500 mt-1">{k.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Depletion chart */}
+      {chartData.length > 1 && (
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h2 className="font-semibold text-gray-800 mb-4">Depletion Over Time</h2>
+          <ResponsiveContainer width="100%" height={200}>
+            <AreaChart data={chartData} margin={{ top: 0, right: 10, left: -10, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Area
+                type="monotone"
+                dataKey="qty"
+                stroke="#10b981"
+                fill="#d1fae5"
+                name={`Remaining (${bottle.unit})`}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Transaction history */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="px-6 py-4 border-b border-gray-50">
+          <h2 className="font-semibold text-gray-800">Usage History ({txs.length})</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50">
+                {['Student', 'Roll No', 'Qty Used', 'Purpose', 'Taken', 'Returned', 'Processed By', 'Status'].map(h => (
+                  <th key={h}
+                    className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-50">
+              {txs.map((tx: any) => (
+                <tr key={tx.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3 font-medium">{tx.student?.name}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-gray-500">{tx.student?.rollNo}</td>
+                  <td className="px-4 py-3">
+                    {tx.quantityUsed != null
+                      ? `${Number(tx.quantityUsed).toFixed(1)} ${bottle.unit}`
+                      : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{tx.purpose ?? '—'}</td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {new Date(tx.timeTaken).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">
+                    {tx.timeReturned ? new Date(tx.timeReturned).toLocaleString() : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 text-xs">{tx.labIncharge?.name ?? '—'}</td>
+                  <td className="px-4 py-3">
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium
+                      ${tx.status === 'RETURNED' ? 'bg-green-100 text-green-700' :
+                        tx.status === 'OVERDUE'  ? 'bg-red-100   text-red-700'   :
+                                                   'bg-blue-100  text-blue-700'}`}>
+                      {tx.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {txs.length === 0 && (
+            <p className="text-center text-gray-400 py-12 text-sm">No usage history for this bottle</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 17 — Settings Page (MINOR MODIFY)
+
+### File to modify: `client/src/pages/SettingsPage.tsx` — REPLACE ENTIRE FILE
+
+```tsx
+import { useState, useEffect } from 'react';
+import api from '../services/api';
+
+export default function SettingsPage() {
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [loading,  setLoading]  = useState(true);
+  const [saving,   setSaving]   = useState(false);
+  const [saved,    setSaved]    = useState(false);
+
+  useEffect(() => {
+    api.get('/settings')
+      .then(res => setSettings(res.data.data))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true); setSaved(false);
+    try {
+      await api.patch('/settings', settings);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch { alert('Failed to save settings'); }
+    finally { setSaving(false); }
+  };
+
+  const thresholdFields = [
+    {
+      key:   'ALERT_OVERDUE_MINUTES',
+      label: 'Overdue Alert After (minutes)',
+      type:  'number',
+      help:  'An alert is created when a checked-out chemical is not returned within this many minutes.',
+      min:   '5',
+    },
+    {
+      key:   'ALERT_LOW_STOCK_PCT',
+      label: 'Low Stock Threshold (%)',
+      type:  'number',
+      help:  'An alert is created when remaining quantity drops below this percentage of the initial quantity.',
+      min:   '1', max: '99',
+    },
+    {
+      key:   'ALERT_LEAKAGE_GRAMS',
+      label: 'Leakage Detection Threshold (grams)',
+      type:  'number',
+      help:  'If a single session uses more than 3× this value, a leakage alert is triggered.',
+      min:   '10',
+    },
+  ];
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-gray-200 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+
+      {/* Alert Thresholds */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+        <h2 className="font-semibold text-gray-900 text-lg mb-1">Alert Thresholds</h2>
+        <p className="text-sm text-gray-400 mb-6">
+          Configure when the system automatically creates alerts.
+        </p>
+        <div className="space-y-6">
+          {thresholdFields.map(f => (
+            <div key={f.key}>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{f.label}</label>
+              <input
+                type={f.type}
+                min={f.min}
+                max={f.max}
+                value={settings[f.key] ?? ''}
+                onChange={e => setSettings(p => ({ ...p, [f.key]: e.target.value }))}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm
+                           focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <p className="text-xs text-gray-400 mt-1">{f.help}</p>
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 mt-6">
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400
+                       text-white text-sm font-semibold px-5 py-2.5 rounded-lg
+                       flex items-center gap-2 transition-colors"
+          >
+            {saving && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+            Save Settings
+          </button>
+          {saved && (
+            <span className="text-sm text-emerald-600 flex items-center gap-1">
+              ✓ Saved successfully
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Portal Access Info */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+        <h2 className="font-semibold text-gray-900 text-lg mb-4">Portal Access</h2>
+        <div className="space-y-3 text-sm">
+          {[
+            { portal: 'Admin',        login: 'Email + password',       icon: '🛡️', color: 'bg-purple-50 border-purple-200' },
+            { portal: 'Lab Incharge', login: 'Email + password',       icon: '👨‍🔬', color: 'bg-emerald-50 border-emerald-200' },
+            { portal: 'Student',      login: 'Roll Number + password', icon: '👨‍🎓', color: 'bg-blue-50 border-blue-200' },
+          ].map(p => (
+            <div key={p.portal} className={`flex items-center gap-3 p-3 rounded-lg border ${p.color}`}>
+              <span className="text-xl">{p.icon}</span>
+              <div>
+                <p className="font-medium text-gray-800">{p.portal} Portal</p>
+                <p className="text-xs text-gray-500">Login: {p.login}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-4">
+          Default student password is their Roll Number. Default incharge password is <code>incharge123</code>.
+          Passwords can be changed in the database directly.
+        </p>
+      </div>
+
+      {/* System Info */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+        <h2 className="font-semibold text-gray-900 text-lg mb-4">System Information</h2>
+        <div className="divide-y divide-gray-50 text-sm">
+          {[
+            { label: 'Application',  value: 'SmartLab v2.0' },
+            { label: 'Backend',      value: 'Node.js + Express + TypeScript' },
+            { label: 'Database',     value: 'PostgreSQL (via Prisma ORM)' },
+            { label: 'Frontend',     value: 'React + TypeScript + Tailwind CSS' },
+            { label: 'Real-time',    value: 'Socket.io + MQTT (Mosquitto)' },
+          ].map(row => (
+            <div key={row.label} className="flex justify-between py-2.5">
+              <span className="text-gray-500">{row.label}</span>
+              <span className="font-medium text-gray-900">{row.value}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## Phase 18 & 19 — No Changes Needed
+
+- **Phase 18 (AI Analytics):** No changes. Works with existing transaction data.
+- **Phase 19 (Testing):** Add tests for new routes `scan.test.ts` and `students.test.ts`.
+- **Phase 20 (Docker):** No changes. Same `docker-compose.yml` from original plan.
+
+---
+
+## Final Checklist — Pages and Files Summary
+
+| File | Action | Phase |
+|------|--------|-------|
+| `client/src/context/AuthContext.tsx` | REPLACE | 7 |
+| `client/src/pages/LoginPage.tsx` | REPLACE | 7 |
+| `client/src/pages/DashboardPage.tsx` | REPLACE | 8 |
+| `client/src/components/dashboard/AdminDashboard.tsx` | CREATE | 8 |
+| `client/src/components/dashboard/LabDashboard.tsx` | CREATE | 8 |
+| `client/src/components/dashboard/StudentDashboard.tsx` | CREATE | 8 |
+| `client/src/pages/InventoryPage.tsx` | REPLACE | 9 |
+| `client/src/pages/LogsPage.tsx` | REPLACE | 10 |
+| `client/src/pages/AlertsPage.tsx` | CREATE/REPLACE | 11 |
+| `client/src/pages/StudentsPage.tsx` | CREATE | 12 |
+| `client/src/pages/StudentDetailPage.tsx` | CREATE | 12 |
+| `client/src/pages/InchargesPage.tsx` | CREATE | 13 |
+| `client/src/pages/ScanSessionPage.tsx` | CREATE | 14 |
+| `client/src/pages/MyHistoryPage.tsx` | CREATE | 15 |
+| `client/src/pages/MyProfilePage.tsx` | CREATE | 15 |
+| `client/src/pages/BottleDetailPage.tsx` | REPLACE | 16 |
+| `client/src/pages/SettingsPage.tsx` | REPLACE | 17 |
+
+---
+
+> **After completing all phases above, also make sure your `client/src/App.tsx`
+> has all the routes registered** (refer to Phase 6 of the v2.0 plan for the
+> complete `App.tsx` with all routes). The routes needed are:
+> `/`, `/inventory`, `/inventory/:id`, `/logs`, `/alerts`, `/students`,
+> `/students/:id`, `/incharges`, `/scan`, `/my-history`, `/my-profile`, `/settings`
+
+---
+
+*Smart Chemical Laboratory Management System — Phase 7–17 Code Reference*
+*All pages have full TypeScript + Tailwind CSS code, no verbal descriptions.*

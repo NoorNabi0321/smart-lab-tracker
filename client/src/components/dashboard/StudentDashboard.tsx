@@ -1,22 +1,22 @@
 import { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { FlaskConical, CreditCard, CalendarClock } from 'lucide-react';
 import StatCard from '../ui/StatCard';
 import { Card } from '../ui/Card';
+import { Badge } from '../ui/Badge';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
+import { staggerContainer } from '../../lib/motion';
 import type { Transaction } from '../../types';
 
-// Define safe types instead of `any`
 type Profile = {
-  _count?: {
-    transactions?: number;
-  };
+  _count?: { transactions?: number };
   rfidTag?: string | null;
   lastRfidScan?: string | null;
 };
 
 export default function StudentDashboard() {
   const { user } = useAuth();
-
   const [profile, setProfile] = useState<Profile | null>(null);
   const [recent, setRecent] = useState<Transaction[]>([]);
 
@@ -27,43 +27,54 @@ export default function StudentDashboard() {
           api.get('/my/profile'),
           api.get('/my/history'),
         ]);
-
         setProfile(profRes.data.data);
         setRecent(histRes.data.data.slice(0, 5));
       } catch (err) {
         console.error('Failed to load dashboard data:', err);
       }
     };
-
     fetchData();
   }, []);
 
   return (
     <div className="space-y-6">
       {/* Welcome */}
-      <Card className="p-6 bg-gradient-to-r from-brand to-brand-dark text-white">
-        <h2 className="text-xl font-bold">Hello, {user?.name}! 👋</h2>
-        <p className="text-green-100 text-sm mt-1">
-          {user?.rollNo} · {user?.department} · Batch {user?.batch}
-        </p>
+      <Card className="relative overflow-hidden p-6">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-brand-500/20 blur-3xl" />
+        <div className="relative flex items-center gap-4">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-gradient text-xl font-bold text-white shadow-glow">
+            {user?.name?.charAt(0).toUpperCase()}
+          </div>
+          <div>
+            <h2 className="font-display text-xl font-bold text-slate-50">
+              Hello, {user?.name}! 👋
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {user?.rollNo} · {user?.department} · Batch {user?.batch}
+            </p>
+          </div>
+        </div>
       </Card>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <motion.div
+        variants={staggerContainer}
+        initial="initial"
+        animate="enter"
+        className="grid grid-cols-1 gap-4 md:grid-cols-3"
+      >
         <StatCard
           label="Total Uses"
           value={profile?._count?.transactions ?? 0}
-          icon="🧪"
-          color="bg-blue-100"
+          icon={<FlaskConical size={20} />}
+          accent="brand"
         />
-
         <StatCard
           label="RFID Card"
-          value={profile?.rfidTag ? 'Assigned' : 'Not Assigned'}
-          icon="💳"
-          color="bg-green-100"
+          value={profile?.rfidTag ? 'Linked' : 'Not Linked'}
+          icon={<CreditCard size={20} />}
+          accent={profile?.rfidTag ? 'success' : 'warning'}
         />
-
         <StatCard
           label="Last Visit"
           value={
@@ -71,54 +82,38 @@ export default function StudentDashboard() {
               ? new Date(profile.lastRfidScan).toLocaleDateString()
               : 'Never'
           }
-          icon="📅"
-          color="bg-purple-100"
+          icon={<CalendarClock size={20} />}
+          accent="cyan"
         />
-      </div>
+      </motion.div>
 
       {/* Recent */}
       <Card className="p-6">
-        <h2 className="font-semibold text-gray-800 mb-4">
-          Recent Chemical Usage
-        </h2>
-
+        <h2 className="mb-4 font-display font-semibold text-slate-100">Recent Chemical Usage</h2>
         {recent.length === 0 ? (
-          <p className="text-gray-400 text-sm text-center py-6">
+          <p className="py-6 text-center text-sm text-slate-500">
             No chemical usage recorded yet
           </p>
         ) : (
-          <div className="divide-y divide-gray-50">
+          <div className="divide-y divide-hairline">
             {recent.map((tx) => (
-              <div
-                key={tx.id}
-                className="py-3 flex justify-between items-center"
-              >
+              <div key={tx.id} className="flex items-center justify-between py-3">
                 <div>
-                  <p className="text-sm font-medium">
-                    {tx.bottle?.chemicalName}
-                  </p>
-
-                  <p className="text-xs text-gray-500">
+                  <p className="text-sm font-medium text-slate-100">{tx.bottle?.chemicalName}</p>
+                  <p className="text-xs text-slate-500">
                     {tx.quantityUsed
                       ? `${tx.quantityUsed.toFixed(1)} ${tx.bottle?.unit} used`
                       : 'In progress'}
                   </p>
                 </div>
-
-                <div className="text-right">
-                  <p className="text-xs text-gray-400">
+                <div className="flex flex-col items-end gap-1">
+                  <p className="tnum text-xs text-slate-400">
                     {new Date(tx.timeTaken).toLocaleDateString()}
                   </p>
-
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full ${
-                      tx.status === 'RETURNED'
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-blue-100 text-blue-700'
-                    }`}
-                  >
-                    {tx.status}
-                  </span>
+                  <Badge
+                    label={tx.status}
+                    severity={tx.status === 'RETURNED' ? 'SUCCESS' : 'INFO'}
+                  />
                 </div>
               </div>
             ))}

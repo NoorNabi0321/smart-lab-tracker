@@ -1,24 +1,23 @@
-import Sidebar from "./Sidebar";
-import Topbar from "./Topbar";
+import type { ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { AnimatePresence } from 'framer-motion';
+import Sidebar from './Sidebar';
+import Topbar from './Topbar';
+import { PageTransition } from '../PageTransition';
 
-export default function PageShell({ children }: { children: React.ReactNode }) {
+export default function PageShell({ children }: { children: ReactNode }) {
+  const location = useLocation();
+
   return (
-    <div className="flex h-screen bg-gray-100">
-      
-      {/* Sidebar */}
+    <div className="flex h-screen overflow-hidden bg-canvas bg-grid-canvas">
       <Sidebar />
-
-      {/* Main area */}
-      <div className="flex-1 flex flex-col">
-
-        {/* Topbar */}
+      <div className="flex flex-1 flex-col overflow-hidden">
         <Topbar />
-
-        {/* Page content */}
-        <main className="p-6 overflow-auto">
-          {children}
+        <main className="flex-1 overflow-auto p-6">
+          <AnimatePresence mode="wait">
+            <PageTransition key={location.pathname}>{children}</PageTransition>
+          </AnimatePresence>
         </main>
-
       </div>
     </div>
   );
