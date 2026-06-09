@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { ArrowDownToLine, ArrowUpFromLine, Radio, ScanLine } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Radio, ScanLine, FlaskConical, CheckCircle2 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -11,54 +11,103 @@ import api from '../services/api';
 import { cn } from '../lib/cn';
 import type { AxiosError } from 'axios';
 
-type ScanStep = 'student' | 'bottle' | 'confirm';
+type Mode = 'take' | 'return';
+type Step = 'student' | 'bottle' | 'select' | 'confirm';
+
+interface StudentInfo {
+  id?: string;
+  name?: string;
+  rollNo?: string;
+  department?: string;
+  rfidTag?: string;
+}
+
+interface ActiveTx {
+  id: string;
+  initialWeight: number;
+  timeTaken: string;
+  student?: { name: string; rollNo: string; department?: string };
+  bottle?: { chemicalName: string; unit: string };
+}
 
 interface ScanData {
   transaction?: { bottle?: { chemicalName?: string }; student?: { name?: string } };
-  student?: { id?: string; name?: string; rollNo?: string; department?: string };
-  bottle?: { id?: string; rfidTag?: string; chemicalName?: string; currentQty?: number; unit?: string };
 }
 
-const STEP_INDEX: Record<ScanStep, number> = { student: 0, bottle: 1, confirm: 3 };
+const STEP_INDEX: Record<Step, number> = { student: 0, bottle: 1, select: 1, confirm: 3 };
 
 export default function ScanSessionPage() {
-  const [mode, setMode] = useState<'take' | 'return'>('take');
-  const [step, setStep] = useState<ScanStep>('student');
+  const [mode, setMode] = useState<Mode>('take');
+  const [step, setStep] = useState<Step>('student');
+
+  const [student, setStudent] = useState<StudentInfo | null>(null);
   const [scanData, setScanData] = useState<ScanData>({});
   const [studentRfid, setStudentRfid] = useState('');
   const [bottleRfid, setBottleRfid] = useState('');
-  const [weight, setWeight] = useState('');
+  const [weight, setWeight] = useState(''); // initial weight (take) OR final weight (return)
+  const [purpose, setPurpose] = useState('');
+
+  const [activeTxns, setActiveTxns] = useState<ActiveTx[]>([]);
+  const [selectedTxn, setSelectedTxn] = useState<ActiveTx | null>(null);
+  const [returnResult, setReturnResult] = useState<{
+    quantityUsed: number;
+    remainingQty: number;
+    chemical?: string;
+    unit?: string;
+  } | null>(null);
+
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const reset = () => {
     setStep('student');
+    setStudent(null);
     setScanData({});
     setStudentRfid('');
     setBottleRfid('');
     setWeight('');
+    setPurpose('');
+    setActiveTxns([]);
+    setSelectedTxn(null);
+    setReturnResult(null);
     setError('');
   };
 
+  const switchMode = (m: Mode) => {
+    setMode(m);
+    reset();
+  };
+
+  // Step 1 — verify the student card (both modes)
   const handleScanStudent = async () => {
     if (!studentRfid.trim()) {
-      setError('Enter student RFID');
+      setError('Enter the student RFID');
       return;
     }
     setLoading(true);
     setError('');
     try {
       const res = await api.get('/students');
-      const student = res.data.data.find(
-        (s: { rfidTag?: string }) => s.rfidTag === studentRfid.toUpperCase(),
+      const found: StudentInfo | undefined = res.data.data.find(
+        (s: { rfidTag?: string }) => s.rfidTag === studentRfid.toUpperCase().trim(),
       );
-      if (!student) {
+      if (!found) {
         setError('Student RFID not recognized');
-        setLoading(false);
         return;
       }
-      setScanData((prev) => ({ ...prev, student }));
-      setStep('bottle');
+      setStudent(found);
+
+      if (mode === 'take') {
+        setStep('bottle');
+      } else {
+        // Return: fetch this student's currently checked-out bottles
+        const act = await api.get('/scan/active');
+        const mine: ActiveTx[] = act.data.data.filter(
+          (t: ActiveTx) => t.student?.rollNo === found.rollNo,
+        );
+        setActiveTxns(mine);
+        setStep('select');
+      }
     } catch {
       setError('Failed to verify student');
     } finally {
@@ -66,6 +115,7 @@ export default function ScanSessionPage() {
     }
   };
 
+  // Take flow — record a new checkout
   const handleScanBottle = async () => {
     if (!bottleRfid.trim() || !weight.trim()) {
       setError('Enter bottle RFID and weight');
@@ -79,12 +129,52 @@ export default function ScanSessionPage() {
         bottleRfid: bottleRfid.toUpperCase(),
         initialWeight: Number(weight),
       });
-      setScanData((prev) => ({ ...prev, ...res.data.data }));
+      setScanData(res.data.data);
       setStep('confirm');
-      toast.success('Transaction recorded');
+      toast.success('Chemical checked out');
     } catch (err) {
-      const error = err as AxiosError<{ error?: string }>;
-      setError(error.response?.data?.error || 'Scan failed');
+      const e = err as AxiosError<{ error?: string }>;
+      const msg = e.response?.data?.error || 'Scan failed';
+      // Friendlier hint for the common "already checked out" case
+      setError(
+        e.response?.status === 409
+          ? `${msg}. Switch to "Chemical Return" to check it back in.`
+          : msg,
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Return flow — complete an active checkout
+  const handleReturn = async () => {
+    if (!selectedTxn) {
+      setError('Select the chemical being returned');
+      return;
+    }
+    if (!weight.trim()) {
+      setError('Enter the final weight from the load cell');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.post('/scan/complete', {
+        transactionId: selectedTxn.id,
+        finalWeight: Number(weight),
+        purpose: purpose || undefined,
+      });
+      setReturnResult({
+        quantityUsed: res.data.data.quantityUsed,
+        remainingQty: res.data.data.remainingQty,
+        chemical: selectedTxn.bottle?.chemicalName,
+        unit: selectedTxn.bottle?.unit,
+      });
+      setStep('confirm');
+      toast.success('Chemical returned');
+    } catch (err) {
+      const e = err as AxiosError<{ error?: string }>;
+      setError(e.response?.data?.error || 'Return failed');
     } finally {
       setLoading(false);
     }
@@ -99,10 +189,7 @@ export default function ScanSessionPage() {
           return (
             <button
               key={m}
-              onClick={() => {
-                setMode(m);
-                reset();
-              }}
+              onClick={() => switchMode(m)}
               className={cn(
                 'flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium transition-all',
                 mode === m
@@ -133,16 +220,16 @@ export default function ScanSessionPage() {
       )}
 
       {/* Verified student banner */}
-      {step !== 'student' && scanData.student && (
+      {step !== 'student' && student && (
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }}>
           <Card className="flex items-center gap-3 border-success/30 p-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-success/20 font-bold text-success">
-              {scanData.student.name?.[0]}
+              {student.name?.[0]}
             </div>
             <div className="flex-1">
-              <p className="font-semibold text-slate-100">{scanData.student.name}</p>
+              <p className="font-semibold text-slate-100">{student.name}</p>
               <p className="text-sm text-slate-400">
-                {scanData.student.rollNo} · {scanData.student.department}
+                {student.rollNo} · {student.department}
               </p>
             </div>
             <Badge label="Verified" severity="SUCCESS" pulse />
@@ -151,14 +238,9 @@ export default function ScanSessionPage() {
       )}
 
       <AnimatePresence mode="wait">
-        {/* Step 1 */}
+        {/* Step 1 — scan student */}
         {step === 'student' && (
-          <motion.div
-            key="student"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-          >
+          <motion.div key="student" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
             <Card className="p-6">
               <div className="mb-4 flex items-center gap-2 text-accent-400">
                 <Radio size={18} className="animate-pulse" />
@@ -167,7 +249,9 @@ export default function ScanSessionPage() {
                 </h2>
               </div>
               <p className="mb-6 text-sm text-slate-400">
-                Ask the student to tap their RFID card on the reader, or enter the card UID manually.
+                {mode === 'take'
+                  ? 'Tap the student card on the reader, or enter the UID manually.'
+                  : 'Scan the returning student to see what they have checked out.'}
               </p>
               <Input
                 label="Student RFID Card UID"
@@ -185,14 +269,9 @@ export default function ScanSessionPage() {
           </motion.div>
         )}
 
-        {/* Step 2 */}
+        {/* Step 2 (take) — scan bottle + initial weight */}
         {step === 'bottle' && (
-          <motion.div
-            key="bottle"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-          >
+          <motion.div key="bottle" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
             <Card className="p-6">
               <div className="mb-4 flex items-center gap-2 text-accent-400">
                 <Radio size={18} className="animate-pulse" />
@@ -208,7 +287,7 @@ export default function ScanSessionPage() {
                   label="Bottle RFID Tag"
                   value={bottleRfid}
                   onChange={(e) => setBottleRfid(e.target.value.toUpperCase())}
-                  placeholder="e.g. B4C3D2E1"
+                  placeholder="e.g. BTL-HCL-01"
                   autoFocus
                 />
                 <Input
@@ -231,34 +310,133 @@ export default function ScanSessionPage() {
           </motion.div>
         )}
 
-        {/* Step 3 */}
-        {step === 'confirm' && scanData.transaction && (
-          <motion.div
-            key="confirm"
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-          >
+        {/* Step 2 (return) — pick the checked-out bottle + final weight */}
+        {step === 'select' && (
+          <motion.div key="select" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
             <Card className="p-6">
-              <h2 className="mb-4 font-display text-lg font-semibold text-success">
-                ✅ Transaction Recorded
+              <h2 className="mb-4 font-display text-lg font-semibold text-slate-100">
+                Step 2 · Select Chemical to Return
               </h2>
-              <div className="mb-6 space-y-1">
-                {[
-                  ['Chemical', scanData.transaction?.bottle?.chemicalName],
-                  ['Student', scanData.transaction?.student?.name],
-                  ['Initial Weight', `${weight} g`],
-                  ['Time', new Date().toLocaleTimeString()],
-                ].map(([label, value]) => (
-                  <div
-                    key={label as string}
-                    className="flex justify-between border-b border-hairline py-2 text-sm"
-                  >
-                    <span className="text-slate-400">{label}</span>
-                    <span className="font-medium text-slate-100">{value}</span>
+
+              {activeTxns.length === 0 ? (
+                <p className="py-6 text-center text-sm text-slate-500">
+                  This student has no chemicals currently checked out.
+                </p>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    {activeTxns.map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => setSelectedTxn(t)}
+                        className={cn(
+                          'flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-all',
+                          selectedTxn?.id === t.id
+                            ? 'border-brand-500/60 bg-brand-500/10 shadow-glow'
+                            : 'border-hairline bg-surface-2/40 hover:border-slate-600',
+                        )}
+                      >
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500/15 text-brand-300">
+                          <FlaskConical size={18} />
+                        </span>
+                        <div className="flex-1">
+                          <p className="text-sm font-medium text-slate-100">
+                            {t.bottle?.chemicalName}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Taken {new Date(t.timeTaken).toLocaleString()} · initial{' '}
+                            {t.initialWeight} g
+                          </p>
+                        </div>
+                        {selectedTxn?.id === t.id && <CheckCircle2 size={18} className="text-accent-400" />}
+                      </button>
+                    ))}
                   </div>
-                ))}
+
+                  <div className="mt-4">
+                    <Input
+                      label="Final Weight (grams)"
+                      type="number"
+                      value={weight}
+                      onChange={(e) => setWeight(e.target.value)}
+                      placeholder="e.g. 820"
+                    />
+                  </div>
+                  <div className="mt-4">
+                    <Input
+                      label="Purpose / Experiment (optional)"
+                      value={purpose}
+                      onChange={(e) => setPurpose(e.target.value)}
+                      placeholder="e.g. Titration experiment"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="mt-6 flex gap-3">
+                <Button variant="secondary" onClick={() => setStep('student')}>
+                  ← Back
+                </Button>
+                {activeTxns.length > 0 && (
+                  <Button onClick={handleReturn} loading={loading} className="flex-1" disabled={!selectedTxn}>
+                    Confirm Return →
+                  </Button>
+                )}
               </div>
+            </Card>
+          </motion.div>
+        )}
+
+        {/* Step 3 — confirmation */}
+        {step === 'confirm' && (
+          <motion.div key="confirm" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
+            <Card className="p-6">
+              {mode === 'take' ? (
+                <>
+                  <h2 className="mb-4 font-display text-lg font-semibold text-success">
+                    ✅ Chemical Checked Out
+                  </h2>
+                  <div className="mb-6 space-y-1">
+                    {[
+                      ['Chemical', scanData.transaction?.bottle?.chemicalName],
+                      ['Student', scanData.transaction?.student?.name],
+                      ['Initial Weight', `${weight} g`],
+                      ['Time', new Date().toLocaleTimeString()],
+                    ].map(([label, value]) => (
+                      <div key={label as string} className="flex justify-between border-b border-hairline py-2 text-sm">
+                        <span className="text-slate-400">{label}</span>
+                        <span className="font-medium text-slate-100">{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2 className="mb-4 font-display text-lg font-semibold text-success">
+                    ✅ Chemical Returned
+                  </h2>
+                  <div className="mb-4 rounded-2xl border border-hairline bg-surface-2/40 p-4 text-center">
+                    <p className="text-xs uppercase tracking-wide text-slate-500">Quantity Used</p>
+                    <p className="tnum mt-1 text-4xl font-semibold text-accent-400">
+                      {returnResult?.quantityUsed.toFixed(1)}{' '}
+                      <span className="text-lg text-slate-400">{returnResult?.unit}</span>
+                    </p>
+                  </div>
+                  <div className="mb-6 space-y-1">
+                    {[
+                      ['Chemical', returnResult?.chemical],
+                      ['Student', student?.name],
+                      ['Final Weight', `${weight} g`],
+                      ['Remaining Stock', `${returnResult?.remainingQty?.toFixed(1)} ${returnResult?.unit}`],
+                    ].map(([label, value]) => (
+                      <div key={label as string} className="flex justify-between border-b border-hairline py-2 text-sm">
+                        <span className="text-slate-400">{label}</span>
+                        <span className="font-medium text-slate-100">{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
               <Button onClick={reset} className="w-full" size="lg">
                 Start New Scan Session
               </Button>
